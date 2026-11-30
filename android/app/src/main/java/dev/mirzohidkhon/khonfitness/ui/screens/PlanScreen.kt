@@ -440,6 +440,7 @@ private fun Settings(vm: AppViewModel, onHeartData: () -> Unit) {
     GroupedList {
         ListRow("Heart rate data", divider = false, leading = { IconTile(Icons.Heart, K.Red) }, onClick = onHeartData)
         MaxHeartRow(vm, divider = true)
+        BandLinkRow(divider = true)
     }
 
     val status = updateStatus(update, progress, downloadError)

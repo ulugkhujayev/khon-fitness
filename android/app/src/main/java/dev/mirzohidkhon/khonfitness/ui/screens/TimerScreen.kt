@@ -24,7 +24,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import dev.mirzohidkhon.khonfitness.BuildConfig
+import dev.mirzohidkhon.khonfitness.band.LiveHeart
+import dev.mirzohidkhon.khonfitness.timer.TimerState
+import kotlin.math.roundToInt
 import dev.mirzohidkhon.khonfitness.timer.PhaseKind
 import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.mmss
@@ -85,15 +94,40 @@ fun TimerScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
         if (sawRunning && state == null) { delay(1500); if (TimerService.state.value == null) toForm() }
     }
 
+    val heart by TimerService.heart.collectAsStateWithLifecycle()
+    val maxHr = rememberMaxInUse(vm)
+    TimerContent(
+        state, ex?.name, heart, maxHr, batteryOk,
+        onStop = { TimerService.send(context, TimerService.ACTION_STOP) },
+        onBattery = {
+            runCatching { batteryLauncher.launch(appSettingsIntent(context.packageName)) }
+                .onFailure { batteryLauncher.launch(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        },
+        onPrimary = { st -> TimerService.send(context, when { st.awaitingStart -> TimerService.ACTION_BEGIN; st.paused -> TimerService.ACTION_RESUME; else -> TimerService.ACTION_PAUSE }) },
+    )
+}
+
+/** What the timer screen draws for [state]; [heart] and [maxHr] give the band's heart rate line under the countdown. */
+@Composable
+fun TimerContent(
+    state: TimerState?,
+    exerciseName: String?,
+    heart: LiveHeart,
+    maxHr: Int?,
+    batteryOk: Boolean,
+    onStop: () -> Unit,
+    onBattery: () -> Unit,
+    onPrimary: (TimerState) -> Unit,
+) {
     val st = state
     val kind = st?.phase?.kind ?: PhaseKind.WARMUP
     val bg by animateColorAsState(when { st == null || st.done || st.awaitingStart || st.preparing || st.paused -> K.Bg; kind == PhaseKind.WORK -> K.WorkFill; kind == PhaseKind.REST -> K.RestFill; else -> K.WarmupFill }, label = "phase")
     Column(Modifier.fillMaxSize().background(bg).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         // Equal 64 dp sides keep the title centered.
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) { TextButton("Stop", color = Color.White) { TimerService.send(context, TimerService.ACTION_STOP) } }
+            Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) { TextButton("Stop", color = Color.White, onClick = onStop) }
             Text(
-                st?.title ?: ex?.name ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                st?.title ?: exerciseName ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { heading() }, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.width(64.dp))
@@ -103,6 +137,7 @@ fun TimerScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
         // The phase word is spoken when it changes; the countdown is not, as it changes every second.
         Text(label, color = K.OnPhaseMuted, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Text(if (st?.preparing == true) kotlin.math.ceil(st.preparation).toInt().toString() else mmss(st?.remaining ?: 0.0), color = Color.White, fontSize = 96.sp, fontWeight = FontWeight.Bold, letterSpacing = (-5).sp, lineHeight = 112.sp, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = TABULAR), modifier = Modifier.padding(vertical = 8.dp))
+        if (st != null && !st.done) heartLine(heart, maxHr)?.let { HeartLineText(it) }
         if (st != null && !st.done && kind != PhaseKind.WARMUP) Text("Round ${st.phase.round} of ${st.rounds}", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp)
         if (st != null && !st.done) {
             val next = st.phases.getOrNull(st.index + 1)
@@ -112,16 +147,47 @@ fun TimerScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
         Spacer(Modifier.weight(1f))
         if (!batteryOk) {
             Text(BATTERY_NOTE, color = K.OnPhaseMuted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 10.dp))
-            TextButton("Battery settings", color = Color.White) {
-                runCatching { batteryLauncher.launch(appSettingsIntent(context.packageName)) }
-                    .onFailure { batteryLauncher.launch(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            }
+            TextButton("Battery settings", color = Color.White, onClick = onBattery)
             Spacer(Modifier.height(12.dp))
         }
-        if (st != null && !st.done) PrimaryButton(when { st.awaitingStart -> "Start timer"; st.paused -> "Resume"; else -> "Pause" }) {
-            TimerService.send(context, when { st.awaitingStart -> TimerService.ACTION_BEGIN; st.paused -> TimerService.ACTION_RESUME; else -> TimerService.ACTION_PAUSE })
-        }
+        if (st != null && !st.done) PrimaryButton(when { st.awaitingStart -> "Start timer"; st.paused -> "Resume"; else -> "Pause" }) { onPrimary(st) }
         if (BuildConfig.DEBUG && st != null) TextButton(if (st.speed > 1) "×60 on" else "×60", color = Color.White) { TimerService.state.value = st.copy(speed = if (st.speed > 1) 1.0 else 60.0) }
         Spacer(Modifier.height(32.dp))
     }
+}
+
+const val HEART_LINE_TAG = "heart-line"
+
+/** The heart rate line: [number] in white unless [muted], the rest at 75 percent white. */
+data class HeartLine(val number: String, val rest: String, val muted: Boolean, val spoken: String) {
+    val text get() = number + rest
+}
+
+fun heartLine(heart: LiveHeart, maxHr: Int?): HeartLine? = when (heart) {
+    LiveHeart.Off -> null
+    LiveHeart.Searching -> HeartLine("–", " bpm", muted = true, spoken = "Heart rate, no signal")
+    is LiveHeart.Live -> bpmLine(heart.bpm, maxHr, muted = false)
+    is LiveHeart.Held -> bpmLine(heart.bpm, maxHr, muted = true)
+}
+
+private fun bpmLine(bpm: Int, maxHr: Int?, muted: Boolean): HeartLine {
+    val percent = maxHr?.takeIf { it > 0 }?.let { (bpm * 100.0 / it).roundToInt() }
+    return HeartLine(
+        "$bpm", " bpm" + (percent?.let { " · $it%" } ?: ""), muted,
+        "Heart rate $bpm beats per minute" + (percent?.let { ", $it percent of max" } ?: ""),
+    )
+}
+
+/** One line of fixed height, so a change between searching, live and held never moves the countdown. Not a live region. */
+@Composable
+private fun HeartLineText(line: HeartLine) {
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = if (line.muted) K.OnPhaseMuted else Color.White)) { append(line.number) }
+            withStyle(SpanStyle(color = K.OnPhaseMuted)) { append(line.rest) }
+        },
+        fontSize = 34.sp, fontWeight = FontWeight.SemiBold, lineHeight = 40.sp, maxLines = 1, softWrap = false,
+        style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = TABULAR),
+        modifier = Modifier.padding(bottom = 4.dp).testTag(HEART_LINE_TAG).clearAndSetSemantics { contentDescription = line.spoken },
+    )
 }

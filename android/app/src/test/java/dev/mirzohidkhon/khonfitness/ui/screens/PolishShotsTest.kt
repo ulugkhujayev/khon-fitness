@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -161,7 +162,7 @@ class PolishShotsTest {
         TimerService.state.value = TimerState("t1", "Bike intervals", buildPhases(0, 60, 30, 4), remaining = 60.0, awaitingStart = true)
         openApp()
         compose.runOnIdle { nav.navigate(Routes.timer("t1")) }
-        waitFor("Battery settings")
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(BATTERY_NOTE).fetchSemanticsNodes().isNotEmpty() }
         shot("07-timer")
     }
 

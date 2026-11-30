@@ -100,9 +100,18 @@ class ContrastTest {
 
     /** Sol's second miss: a bad color split over several lines. */
     @Test fun checkCatchesASplitExpression() {
-        val hits = hitsAfter("TimerScreen.kt", "color = K.OnPhaseMuted, style = MaterialTheme.typography.bodyMedium",
-            "color =\n                K.Text.copy(\n                    alpha = 0.6f,\n                ),\n                style = MaterialTheme.typography.bodyMedium")
-        assertTrue(hits.toString(), hits.any { it.startsWith("TimerScreen.kt:") && "no TextPairs entry" in it })
+        val hits = hitsAfter("StretchScreen.kt", "Text(status, color = K.OnPhaseMuted, style = MaterialTheme.typography.bodyLarge",
+            "Text(status, color =\n                K.Text.copy(\n                    alpha = 0.6f,\n                ),\n                style = MaterialTheme.typography.bodyLarge")
+        assertTrue(hits.toString(), hits.any { it.startsWith("StretchScreen.kt:") && "no TextPairs entry" in it })
+    }
+
+    /** The interval timer's bpm in each zone color, and in ink at 40 percent (held), reads at 3:1 or more on black as large text. */
+    @Test fun timerBpmReadsOnBlack() {
+        val colors = listOf("Zone0" to K.Zone0, "Zone1" to K.Zone1, "Zone2" to K.Zone2, "Zone3" to K.Zone3, "Zone4" to K.Zone4,
+            "TimerInk at 40 percent" to K.TimerInk.copy(alpha = 0.4f).compositeOver(K.Bg))
+        val low = colors.map { (n, c) -> n to contrast(c, K.Bg) }.filter { it.second < 3.0 }
+        assertTrue(low.joinToString { (n, r) -> "$n %.2f".format(r) }, low.isEmpty())
+        for ((n, c) in colors) assertTrue("$n is no pair", TextPairs.any { it.fg == c && it.bg == K.Bg })
     }
 
     /** The other shapes the check resolves, each with a bad pair: a branch alias, a when, a positional and a default argument, and a split raw color. */

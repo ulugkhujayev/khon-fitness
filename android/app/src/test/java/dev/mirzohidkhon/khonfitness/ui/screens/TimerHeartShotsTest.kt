@@ -4,9 +4,10 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -14,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import dev.mirzohidkhon.khonfitness.KhonApp
+import dev.mirzohidkhon.khonfitness.band.HeartPoint
 import dev.mirzohidkhon.khonfitness.band.LiveHeart
 import dev.mirzohidkhon.khonfitness.data.Exercise
 import dev.mirzohidkhon.khonfitness.data.ItemType
@@ -21,9 +23,7 @@ import dev.mirzohidkhon.khonfitness.data.Kind
 import dev.mirzohidkhon.khonfitness.data.Session
 import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.TimerState
-import dev.mirzohidkhon.khonfitness.timer.buildPhases
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
-import dev.mirzohidkhon.khonfitness.ui.Routes
 import dev.mirzohidkhon.khonfitness.ui.theme.KhonTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -40,31 +40,65 @@ import java.io.File
 import java.time.LocalDate
 
 /**
- * The interval timer at the S25 size: the real screen with no band (to compare with the screen before the heart line),
- * and its content with a heart rate. Runs only when `app/build/shots-heart` exists.
+ * The interval timer at the S25 size with the data of the owner's mockup (docs/tasks/lhr05/session.js): the six frames,
+ * each beside the mockup frame when `mockup/A-<frame>.png` is in the folder, and the states of the design.
+ * Runs only when `app/build/shots-horizon` exists.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TimerHeartShotsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val dir = File("build/shots-heart")
+    private val dir = File("build/shots-horizon")
     private lateinit var app: KhonApp
     private lateinit var vm: AppViewModel
 
     @After fun close() { TimerService.state.value = null; if (::app.isInitialized) { vm.viewModelScope.cancel(); app.scope.cancel(); app.db.close() } }
 
-    @Test fun offInWork() {
+    private fun content(name: String, state: TimerState?, heart: LiveHeart, trace: List<HeartPoint>, max: Int? = MockupSession.MAX, batteryOk: Boolean = true) {
+        assumeTrue(dir.isDirectory)
+        compose.setContent { KhonTheme { TimerContent(state, heart, trace, max, batteryOk, onStop = {}, onBattery = {}, onPrimary = {}) } }
+        shot(name)
+    }
+
+    private fun frame(name: String) {
+        val f = MockupSession.frames.getValue(name)
+        content("frame-$name", f.state, f.heart, f.trace)
+        val mock = File(dir, "mockup/A-$name.png")
+        if (mock.isFile) beside(mock, File(dir, "frame-$name.png"), File(dir, "compare-$name.png"))
+    }
+
+    @Test fun work2() = frame("work2")
+    @Test fun work4Late() = frame("work4-late")
+    @Test fun warmupEarly() = frame("warmup-early")
+    @Test fun rest3Hole() = frame("rest3-hole")
+    @Test fun paused() = frame("paused")
+    @Test fun noband() = frame("noband")
+
+    private val work2 get() = MockupSession.frames.getValue("work2")
+
+    @Test fun searching() = content("state-searching", work2.state, LiveHeart.Searching, work2.trace)
+    @Test fun offWithPoints() = content("state-off-with-points", work2.state, LiveHeart.Off, work2.trace)
+    @Test fun noMax() = content("state-no-max", work2.state, LiveHeart.Live(162), work2.trace, max = null)
+    @Test fun waitingForStart() = content("state-waiting-for-start", MockupSession.state(0.0).copy(awaitingStart = true), LiveHeart.Off, emptyList())
+    @Test fun getReady() = content("state-get-ready", MockupSession.state(0.0).copy(preparation = 2.4), LiveHeart.Searching, emptyList())
+    @Test fun noState() = content("state-null", null, LiveHeart.Off, emptyList())
+    @Test fun batteryMissing() = content("state-battery-missing", work2.state, LiveHeart.Live(162), work2.trace, batteryOk = false)
+    @Test fun tenMinutes() = content("state-10-00-no-band", MockupSession.state(0.0), LiveHeart.Off, emptyList())
+    @Test @Config(fontScale = 1.3f) fun tenMinutesLargeText() = content("state-10-00-font-1.3", MockupSession.state(0.0), LiveHeart.Searching, emptyList())
+
+    /** The real screen, fed by the service's flows, at the work2 frame. */
+    @Test fun realScreen() {
         assumeTrue(dir.isDirectory)
         app = KhonApp()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }
             .invoke(app, ApplicationProvider.getApplicationContext<Application>())
         vm = AppViewModel(app)
         runBlocking(Dispatchers.IO) {
-            app.db.dao().upsert(Exercise("hiit", "Bike intervals", Kind.CARDIO, intervals = true, workSec = 240, restSec = 180, rounds = 4))
-            app.db.dao().upsert(Session(id = "t1", date = LocalDate.now().toString(), startedAt = System.currentTimeMillis(), itemType = ItemType.CARDIO, exerciseId = "hiit"))
+            app.db.dao().upsert(Exercise("nor", "Norwegian 4x4", Kind.CARDIO, intervals = true, warmupSec = 600, workSec = 240, restSec = 180, rounds = 4))
+            app.db.dao().upsert(Session(id = "t1", date = LocalDate.now().toString(), startedAt = System.currentTimeMillis(), itemType = ItemType.CARDIO, exerciseId = "nor"))
         }
-        TimerService.state.value = TimerState("t1", "Bike intervals", buildPhases(0, 240, 180, 4), index = 2, remaining = 152.0, elapsed = 508.0)
+        TimerService.state.value = work2.state!!.copy(sessionId = "t1")
         lateinit var nav: NavHostController
         compose.setContent {
             KhonTheme {
@@ -72,21 +106,9 @@ class TimerHeartShotsTest {
                 NavHost(nav, "timer/{id}") { composable("timer/{id}") { TimerScreen(vm, nav, "t1") } }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Round 2 of 4").fetchSemanticsNodes().isNotEmpty() }
-        shot("timer-off")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(COUNTDOWN_TAG).fetchSemanticsNodes().isNotEmpty() }
+        shot("real-screen-no-band")
     }
-
-    private val work = TimerState("t1", "Bike intervals", buildPhases(0, 240, 180, 4), index = 2, remaining = 152.0, elapsed = 508.0)
-
-    private fun content(name: String, heart: LiveHeart, max: Int?) {
-        assumeTrue(dir.isDirectory)
-        compose.setContent { KhonTheme { TimerContent(work, null, heart, max, batteryOk = false, onStop = {}, onBattery = {}, onPrimary = {}) } }
-        shot(name)
-    }
-
-    @Test fun live() = content("timer-live-142-of-181", LiveHeart.Live(142), 181)
-    @Test fun held() = content("timer-held-142-of-181", LiveHeart.Held(142), 181)
-    @Test @Config(fontScale = 1.3f) fun largeText() = content("timer-live-188-of-190-font-1.3", LiveHeart.Live(188), 190)
 
     private fun shot(name: String) {
         compose.waitForIdle()
@@ -96,5 +118,18 @@ class TimerHeartShotsTest {
             v.draw(android.graphics.Canvas(bmp))
             File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    /** The mockup frame on the left, this screen on the right, on a dark gray sheet. */
+    private fun beside(left: File, right: File, out: File) {
+        val a = BitmapFactory.decodeFile(left.path)
+        val b = BitmapFactory.decodeFile(right.path)
+        val pad = 48
+        val sheet = Bitmap.createBitmap(a.width + b.width + pad * 3, maxOf(a.height, b.height) + pad * 2, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(sheet)
+        c.drawColor(0xFF26201C.toInt())
+        c.drawBitmap(a, pad.toFloat(), pad.toFloat(), null)
+        c.drawBitmap(b, (a.width + pad * 2).toFloat(), pad.toFloat(), null)
+        out.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

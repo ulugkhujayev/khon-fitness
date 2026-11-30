@@ -68,7 +68,7 @@ class TimerExitTest {
             }
         }
         compose.runOnIdle { nav.navigate(Routes.timer("t1")) }
-        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Bike intervals")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag(COUNTDOWN_TAG)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @After fun close() {

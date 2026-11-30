@@ -96,17 +96,26 @@ fun converse(session: BandSession, band: FakeBand, first: List<ByteArray> = sess
 /** A socket wired to a [FakeBand]: the band answers each write; [drop] ends the stream as a lost link does. */
 class FakeBandSocket(val band: FakeBand) : BandSocket {
     private val inbox = LinkedBlockingQueue<ByteArray>()
+    private val closedLatch = java.util.concurrent.CountDownLatch(1)
     @Volatile var closed = false
     val writes = CopyOnWriteArrayList<ByteArray>()
+    /** Runs on the writing thread before each write reaches the band; a test pauses the link here. */
+    @Volatile var beforeWrite: (ByteArray) -> Unit = {}
+    /** The thread that reads this socket: the link's loop. */
+    @Volatile var reader: Thread? = null
+
+    fun awaitClosed() = uninterruptibly { closedLatch.await() }
 
     override fun read(buffer: ByteArray): Int {
-        val b = inbox.take()
+        reader = Thread.currentThread()
+        val b = uninterruptibly { inbox.take() }
         if (b.isEmpty()) { inbox.put(b); return -1 }
         b.copyInto(buffer)
         return b.size
     }
 
     override fun write(bytes: ByteArray) {
+        beforeWrite(bytes)
         if (closed) throw java.io.IOException("closed")
         writes += bytes
         synchronized(band) { band.receive(bytes) }.forEach { inbox.put(it) }
@@ -116,19 +125,51 @@ class FakeBandSocket(val band: FakeBand) : BandSocket {
 
     fun drop() = inbox.put(ByteArray(0))
 
-    override fun close() { closed = true; inbox.put(ByteArray(0)) }
+    override fun close() { closed = true; closedLatch.countDown(); inbox.put(ByteArray(0)) }
 }
 
-/** Hands out sockets from [make] and counts every connect call with its time. */
+/**
+ * Hands out sockets from [make] and counts every connect that reached the band, with its time. After [cancel] each
+ * connect fails at once, as the RFCOMM connector does; [beforeConnect] pauses the link just before that check.
+ */
 class FakeConnector(private val make: (Int) -> BandSocket?) : BandConnector {
     val calls = AtomicInteger()
     val times = CopyOnWriteArrayList<Long>()
     val sockets = CopyOnWriteArrayList<BandSocket>()
+    @Volatile var cancelled = false
+    @Volatile var beforeConnect: () -> Unit = {}
 
     override fun connect(): BandSocket? {
+        beforeConnect()
+        if (cancelled) throw java.io.IOException("cancelled")
+        return reach()
+    }
+
+    override fun cancel() { cancelled = true }
+
+    private fun reach(): BandSocket? {
         val n = calls.incrementAndGet()
         times += System.currentTimeMillis()
         return make(n)?.also { sockets += it }
+    }
+
+    /** A connector for one link that shares these counts; its cancel ends only that link's connects. */
+    fun forLink(): BandConnector = object : BandConnector {
+        @Volatile var cancelled = false
+        override fun connect(): BandSocket? = if (cancelled) throw java.io.IOException("cancelled") else reach()
+        override fun cancel() { cancelled = true }
+    }
+}
+
+/** Waits as Bluetooth I/O does: an interrupt does not end the wait; the flag is set again afterwards. */
+fun <T> uninterruptibly(block: () -> T): T {
+    var interrupted = false
+    try {
+        while (true) {
+            try { return block() } catch (_: InterruptedException) { interrupted = true }
+        }
+    } finally {
+        if (interrupted) Thread.currentThread().interrupt()
     }
 }
 

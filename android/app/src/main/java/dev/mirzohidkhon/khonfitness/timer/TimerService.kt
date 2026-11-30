@@ -32,6 +32,7 @@ import dev.mirzohidkhon.khonfitness.band.BandKey
 import dev.mirzohidkhon.khonfitness.band.BandLink
 import dev.mirzohidkhon.khonfitness.band.LiveHeart
 import dev.mirzohidkhon.khonfitness.band.RfcommConnector
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -260,8 +262,9 @@ class TimerService : Service() {
     }
 
     /**
-     * The band link of a begun interval run: only with a valid band key and the Bluetooth permission. It runs on its
-     * own threads and only ever sets [heart]; a failure there ends in Off or a reconnect, never in the timer.
+     * The band link of a begun interval run: only with a valid band key and the Bluetooth permission. It follows the
+     * stored key for the whole run: a removed key ends the link, a saved one starts it again. It runs on its own
+     * threads and only ever sets [heart]; a failure there ends in Off or a reconnect, never in the timer.
      */
     private fun startLink(s: TimerState) {
         if (s.stretch || s.done || s.awaitingStart || linkRun == s.runId) return
@@ -270,14 +273,22 @@ class TimerService : Service() {
         val context = applicationContext
         val connector = bandConnector
         linking = scope.launch {
-            val secret = runCatching {
-                withContext(Dispatchers.IO) { if (RfcommConnector.permitted(context)) BandKey.of(context).secret() else null }
-            }.getOrNull()
-            if (secret == null || linkRun != s.runId) return@launch
-            runCatching {
-                BandLink(secret, connector(context), onHeart = { heartState.value = it }, phoneName = Build.MODEL.orEmpty(),
-                    sdk = Build.VERSION.SDK_INT, log = { Log.i(BAND_TAG, it) }).also { link = it }.start()
-            }.onFailure { link?.let { runCatching { it.stop() } }; link = null; heartState.value = LiveHeart.Off }
+            try {
+                val keys = withContext(Dispatchers.IO) { BandKey.of(context) }
+                keys.flow.flowOn(Dispatchers.IO).collect { hex ->
+                dropLink()
+                val permitted = hex != null && runCatching { withContext(Dispatchers.IO) { RfcommConnector.permitted(context) } }.getOrDefault(false)
+                if (!permitted || hex == null || linkRun != s.runId) return@collect
+                runCatching {
+                    BandLink(BandKey.secretOf(hex), connector(context), onHeart = { heartState.value = it }, phoneName = Build.MODEL.orEmpty(),
+                        sdk = Build.VERSION.SDK_INT, now = SystemClock::elapsedRealtime, log = { Log.i(BAND_TAG, it) }).also { link = it }.start()
+                }.onFailure { dropLink() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                dropLink()
+            }
         }
     }
 
@@ -285,6 +296,11 @@ class TimerService : Service() {
         linking?.cancel()
         linking = null
         linkRun = null
+        dropLink()
+    }
+
+    /** Ends the current band link and shows Off; the run, and the wish for a link, stay. */
+    private fun dropLink() {
         link?.let { runCatching { it.stop() } }
         link = null
         heartState.value = LiveHeart.Off

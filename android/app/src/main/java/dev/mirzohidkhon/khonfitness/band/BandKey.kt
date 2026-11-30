@@ -35,7 +35,7 @@ class BandKey(private val store: DataStore<Preferences>) {
     suspend fun clear() { store.edit { it.remove(KEY) } }
 
     /** The key's 16 bytes, or null without a valid key. */
-    suspend fun secret(): ByteArray? = flow.first()?.let { hex -> ByteArray(16) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }
+    suspend fun secret(): ByteArray? = flow.first()?.let(::secretOf)
 
     companion object {
         private val KEY = stringPreferencesKey("band_key")
@@ -43,6 +43,9 @@ class BandKey(private val store: DataStore<Preferences>) {
         private var shared: Pair<File, BandKey>? = null
 
         fun isValid(text: String): Boolean = normalize(text) != null
+
+        /** The 16 bytes of a key from [flow]. */
+        fun secretOf(hex: String): ByteArray = ByteArray(16) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
         private fun normalize(text: String?): String? {
             val t = text?.trim()?.lowercase()?.removePrefix("0x") ?: return null

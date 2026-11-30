@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 /** The real [TimerService] under Robolectric with a fake band behind [TimerService.bandConnector]. */
 @RunWith(RobolectricTestRunner::class)
@@ -47,7 +48,7 @@ class BandServiceTest {
         TimerService.state.value = null
         TimerService.finished.value = null
         TimerSnapshots.clearAll(app)
-        TimerService.bandConnector = { connector }
+        TimerService.bandConnector = { connector.forLink() }
         runBlocking {
             BandKey.of(app).clear()
             for (id in listOf("a", "b")) dao.insertSessionWithLogs(
@@ -239,5 +240,38 @@ class BandServiceTest {
         idleReal(800)
         assertEquals(calls, connector.calls.get())
         assertTrue(appJob.isActive)
+    }
+
+    @Test fun `a sample ages on elapsed realtime, so a wall clock change cannot keep it Live`() {
+        beginLoggedIn(work = 600)
+        val first = connector.sockets[0] as FakeBandSocket
+        first.push(band().stats(142))
+        awaitMain("the bpm shows") { TimerService.heart.value == LiveHeart.Live(142) }
+        first.drop()
+        awaitMain("the link logs in again") { connector.sockets.size == 2 && band(1).loggedIn }
+        assertEquals(LiveHeart.Live(142), TimerService.heart.value)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(9))
+        awaitMain("Held 9 s after the sample") { TimerService.heart.value == LiveHeart.Held(142) }
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(12))
+        awaitMain("Searching 21 s after the sample") { TimerService.heart.value == LiveHeart.Searching }
+    }
+
+    @Test fun `removing the key during a run stops the link within 1 s, the run goes on, and a new key starts it again`() {
+        beginLoggedIn(work = 600)
+        val run = TimerService.state.value!!
+        runBlocking { BandKey.of(app).clear() }
+        val t0 = System.currentTimeMillis()
+        awaitMain("Off once the key is gone") { TimerService.heart.value == LiveHeart.Off }
+        assertTrue("Off within 1 s", System.currentTimeMillis() - t0 < 1_000)
+        waitFor("the stop command reaches the band") { Pair(8L, 46L) in band().encryptedCommands }
+        waitFor("the socket closes") { (connector.sockets[0] as FakeBandSocket).closed }
+        val now = TimerService.state.value!!
+        assertEquals(run.runId, now.runId)
+        assertFalse(now.done)
+
+        runBlocking { assertTrue(BandKey.of(app).set(TEST_KEY)) }
+        awaitMain("a saved key starts the link again") { connector.sockets.size == 2 && band(1).loggedIn }
+        assertNotEquals(LiveHeart.Off, TimerService.heart.value)
+        assertEquals(run.runId, TimerService.state.value!!.runId)
     }
 }

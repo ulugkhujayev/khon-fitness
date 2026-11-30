@@ -52,10 +52,7 @@ class BandLinkTest {
         l.stop()
         val calls = connector.calls.get()
         Thread.sleep(1_500)
-        assertTrue(connector.calls.get() <= calls + 1)
-        val after = connector.calls.get()
-        Thread.sleep(1_000)
-        assertEquals(after, connector.calls.get())
+        assertEquals(calls, connector.calls.get())
         assertEquals(LiveHeart.Off, l.heart)
     }
 

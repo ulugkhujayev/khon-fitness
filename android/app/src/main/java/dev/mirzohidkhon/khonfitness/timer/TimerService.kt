@@ -22,16 +22,24 @@ import java.util.Locale
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.mirzohidkhon.khonfitness.KhonApp
 import dev.mirzohidkhon.khonfitness.MainActivity
 import dev.mirzohidkhon.khonfitness.R
+import dev.mirzohidkhon.khonfitness.band.BandConnector
+import dev.mirzohidkhon.khonfitness.band.BandKey
+import dev.mirzohidkhon.khonfitness.band.BandLink
+import dev.mirzohidkhon.khonfitness.band.LiveHeart
+import dev.mirzohidkhon.khonfitness.band.RfcommConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -67,6 +75,9 @@ class TimerService : Service() {
     private var beginning: Job? = null
     private var beginningRun: String? = null
     private var commands: Job? = null
+    private var link: BandLink? = null
+    private var linking: Job? = null
+    private var linkRun: String? = null
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
@@ -106,6 +117,7 @@ class TimerService : Service() {
                 val phases = buildPhases(intent.getIntExtra("warmup", 0), intent.getIntExtra("work", 240), intent.getIntExtra("rest", 180), intent.getIntExtra("rounds", 4))
                 val s = TimerState(intent.getStringExtra("sessionId") ?: "", intent.getStringExtra("title") ?: "Timer", phases, remaining = phases.firstOrNull()?.seconds?.toDouble() ?: 0.0, speed = intent.getDoubleExtra("speed", 1.0), awaitingStart = true, startedAt = wall.wallMs(), runId = newId())
                 if (phases.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+                stopLink()
                 finished.value = null
                 state.value = s
                 startInForeground(s)
@@ -116,6 +128,7 @@ class TimerService : Service() {
                 val phases = Json.decodeFromString<List<Phase>>(intent.getStringExtra("steps") ?: "[]")
                 val s = TimerState(intent.getStringExtra("sessionId") ?: "", intent.getStringExtra("title") ?: "Stretching", phases, remaining = phases.firstOrNull()?.seconds?.toDouble() ?: 0.0, speed = intent.getDoubleExtra("speed", 1.0), stretch = true, startedAt = wall.wallMs(), runId = newId())
                 if (phases.isEmpty()) { stopSelf(); return START_NOT_STICKY }
+                stopLink()
                 finished.value = null
                 state.value = s
                 startInForeground(s)
@@ -175,7 +188,7 @@ class TimerService : Service() {
         state.value = s
         startInForeground(s)
         runLoop()
-        if (s.done) finish(early = false) else updateNotification(s)
+        if (s.done) finish(early = false) else { updateNotification(s); startLink(s) }
         return true
     }
 
@@ -201,7 +214,7 @@ class TimerService : Service() {
                 s.done -> { TimerSnapshots.save(app, s, wall.wallMs()); app.scope.launch { endRun(app, s) } }
                 // Android can refuse a foreground start from the background; the snapshot stays for the next app open.
                 runCatching { startInForeground(s) }.isFailure -> drainPending(app)
-                else -> { finished.value = null; state.value = s; runLoop(); updateNotification(s); drainPending(app) }
+                else -> { finished.value = null; state.value = s; runLoop(); updateNotification(s); startLink(s); drainPending(app) }
             }
             stopIfIdle()
         }
@@ -242,7 +255,39 @@ class TimerService : Service() {
             val next = current.beginRun(start, wall.wallMs(), elapsed)
             lastTickNanos = elapsed * 1_000_000L
             state.value = next; silence(); beep(short = true); updateNotification(next)
+            startLink(next)
         }
+    }
+
+    /**
+     * The band link of a begun interval run: only with a valid band key and the Bluetooth permission. It runs on its
+     * own threads and only ever sets [heart]; a failure there ends in Off or a reconnect, never in the timer.
+     */
+    private fun startLink(s: TimerState) {
+        if (s.stretch || s.done || s.awaitingStart || linkRun == s.runId) return
+        stopLink()
+        linkRun = s.runId
+        val context = applicationContext
+        val connector = bandConnector
+        linking = scope.launch {
+            val secret = runCatching {
+                withContext(Dispatchers.IO) { if (RfcommConnector.permitted(context)) BandKey.of(context).secret() else null }
+            }.getOrNull()
+            if (secret == null || linkRun != s.runId) return@launch
+            runCatching {
+                BandLink(secret, connector(context), onHeart = { heartState.value = it }, phoneName = Build.MODEL.orEmpty(),
+                    sdk = Build.VERSION.SDK_INT, log = { Log.i(BAND_TAG, it) }).also { link = it }.start()
+            }.onFailure { link?.let { runCatching { it.stop() } }; link = null; heartState.value = LiveHeart.Off }
+        }
+    }
+
+    private fun stopLink() {
+        linking?.cancel()
+        linking = null
+        linkRun = null
+        link?.let { runCatching { it.stop() } }
+        link = null
+        heartState.value = LiveHeart.Off
     }
 
     /** Ends the live timer without its result, for a Replace import or a reset; the snapshot stays. */
@@ -252,6 +297,7 @@ class TimerService : Service() {
         commands?.cancel()
         loop?.cancel()
         teardown?.cancel()
+        stopLink()
         finishing = true
         silence()
         state.value = null
@@ -344,6 +390,7 @@ class TimerService : Service() {
         if (finishing) return
         finishing = true
         loop?.cancel()
+        stopLink()
         silence()
         val s = state.value
         if (s != null) {
@@ -429,6 +476,7 @@ class TimerService : Service() {
     override fun onDestroy() {
         if (live === this) live = null
         unregisterReceiver(noisyReceiver)
+        stopLink()
         scope.cancel()
         tone?.release()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -445,6 +493,12 @@ class TimerService : Service() {
         const val ACTION_BEGIN = "begin"; const val ACTION_RESTORE = "restore"
         val state = MutableStateFlow<TimerState?>(null)
         val finished = MutableStateFlow<FinishedTimer?>(null)
+        private val heartState = MutableStateFlow<LiveHeart>(LiveHeart.Off)
+        /** The band's heart rate during an interval run; [LiveHeart.Off] whenever no band link is wanted. */
+        val heart: StateFlow<LiveHeart> = heartState.asStateFlow()
+        private const val BAND_TAG = "KhonBand"
+        /** How the service reaches the band; tests put a fake socket here. */
+        @Volatile internal var bandConnector: (Context) -> BandConnector = ::RfcommConnector
         @Volatile private var live: TimerService? = null
         /** The wall clock of every clock fact the service takes; elapsed realtime comes from [SystemClock]. */
         @Volatile internal var wall: Clocks = SystemClocks

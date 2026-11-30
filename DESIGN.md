@@ -656,6 +656,20 @@ Two lines, 88 px total, hairline between rows.
   read at 4.4:1 on the work green). Every secondary line on the player
   fills, the battery note included, is white at 75 percent
   (`K.OnPhaseMuted`).
+- With a band key saved and the Bluetooth permission, an interval run
+  shows the band's heart rate on one line between the countdown and the
+  round line: "142 bpm · 78%" in 34 semibold with tabular figures, so it
+  reads larger than "Round 2 of 4" from a bike. The number is white and
+  " bpm · 78%" is at 75 percent white. The percent is the bpm over the
+  maximum heart rate the rest of the app uses, rounded; without a maximum
+  the line is "142 bpm". While the band has no reading the line is "– bpm",
+  all at 75 percent white. For 8 to 20 s after the last reading it keeps
+  the last value, all at 75 percent white. The line has one fixed height,
+  so a change between these states never moves the countdown. It stays in
+  every phase and while paused. A stretch session and a run with no band
+  have no line and no gap. No zone names, no zone colors. Screen readers
+  hear "Heart rate 142 beats per minute, 78 percent of max" or "Heart
+  rate, no signal" when they reach the line; it is not a live region.
 - At the bottom, while the phone may stop the app with the screen off:
   "If the timer stops when the screen is off, allow Khon to run in the
   background in battery settings." (no phone maker named) and a
@@ -725,6 +739,21 @@ Each row speaks as one line with full unit words.
 The "Maximum heart rate" sheet holds one elevated group with a "Maximum"
 row and a number widget in bpm (the measured value as its placeholder),
 then a full-width Save, dim while the value is outside 100 to 230.
+
+"Band heart rate" sits under it in the Health group, in the same row
+style. The value on the right is "Off" with no key saved, "Needs
+Bluetooth permission" with a key and no permission, and "On" with both.
+Its sheet starts with one muted paragraph on what the link does and that
+Mi Fitness loses the band during the timer. With no key saved, a "Band
+key" group title, an elevated field in monospace (no autocorrect, no
+suggestions), and a full-width Save, dim until the text is 32 hex
+characters (an `0x` prefix and upper case are fine). Text that is not a
+key shows "The key has 32 characters, 0 to 9 and a to f." in red under
+the field. With a key saved, an elevated "Key saved" row, an "Allow
+Bluetooth" primary button while the permission is missing, and a red
+"Remove key" text button that asks in a confirm sheet first. The sheet
+never shows a saved key, not even part of it. Below Android 12 the sheet
+says only "Needs Android 12 or newer."
 
 The target sheets ("Target bodyweight", "Target est. 1RM", "Target reps")
 follow it: one elevated group with a "Target" row and a number widget in kg

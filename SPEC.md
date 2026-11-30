@@ -545,6 +545,26 @@ show one row per work interval for manual entry.
   next draft, and the list is read again after each import or batch. The
   Import screen asks for one heart rate fill each time it opens.
 
+## Band heart rate
+
+- During an interval run the timer reads live heart rate from the owner's
+  Xiaomi Smart Band 9 over Bluetooth and shows it under the countdown. The
+  link starts when the run begins (Start timer) and stops at finish, Stop,
+  or when the service ends. A stretch session never starts it. Mi Fitness
+  loses the band for that time and gets it back after the timer.
+- It needs Android 12 or newer, the Bluetooth connect permission, and the
+  band's 32-character key. Mi Fitness bonds the band; the app has
+  no pairing flow and no band picker.
+- Settings has a "Band heart rate" row under the maximum heart rate. Its
+  sheet takes the key, removes it after a confirm, and asks for the
+  permission. When Android no longer shows the permission dialog, the
+  button opens the app's settings page.
+- The key lives in its own DataStore file (`band_link`), apart from the
+  other settings. A backup does not carry it, and Reset does not remove
+  it; Remove key does. The app never logs it and never shows a saved key.
+- The app stores no heart rate from the band. Nothing from the link goes
+  into a session, the cardio form, or a backup.
+
 ## Heart rate
 
 The app reads the band's heart rate from Health Connect for the time range

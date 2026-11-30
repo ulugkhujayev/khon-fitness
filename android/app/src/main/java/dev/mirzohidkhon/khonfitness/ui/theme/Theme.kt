@@ -67,10 +67,14 @@ object K {
     val Hairline = Color(0x0FFFFFFF)
     /** The interval timer's and the stretch player's fill in a work phase (a stretch is a work phase). */
     val WorkFill = Color(0xFF14532D)
-    /** The interval timer's fill in a rest phase. */
-    val RestFill = Color(0xFF1E3A5F)
-    /** The interval timer's fill in the warm-up. */
-    val WarmupFill = Color(0xFF3A3A40)
+    /** The interval timer's ink on its black: a warm white. */
+    val TimerInk = Color(0xFFF5F1EA)
+    /** The interval timer's heart rate zones, cold to hot: below 60, 60 to 70, 70 to 80, 80 to 90, 90 percent of max and above. */
+    val Zone0 = Color(0xFF5B3FD0)
+    val Zone1 = Color(0xFFC03FA8)
+    val Zone2 = Color(0xFFF0474A)
+    val Zone3 = Color(0xFFFF8C1A)
+    val Zone4 = Color(0xFFFFE14D)
     /** Secondary text on the player fills and on black: white at 75 percent, 5.9:1 on [WorkFill] (60 percent was 4.4:1). */
     val OnPhaseMuted = Color.White.copy(alpha = 0.75f)
 }
@@ -122,7 +126,7 @@ val TextPairs: List<TextPair> = buildList {
         add(TextPair("Muted on the today row over $n", K.Muted, K.Accent.copy(alpha = 0.12f).compositeOver(under)))
     }
     // The timer and the stretch player: white and [K.OnPhaseMuted] on each phase fill and on black (paused, done).
-    for ((n, fill) in listOf("Bg" to K.Bg, "WorkFill" to K.WorkFill, "RestFill" to K.RestFill, "WarmupFill" to K.WarmupFill)) {
+    for ((n, fill) in listOf("Bg" to K.Bg, "WorkFill" to K.WorkFill)) {
         add(TextPair("Text on the player over $n", K.Text, fill))
         add(TextPair("OnPhaseMuted on the player over $n", K.OnPhaseMuted.compositeOver(fill), fill))
         // The player's round Stop, Back and Skip: a white symbol on white at 18 percent. A symbol needs 3:1.
@@ -134,6 +138,16 @@ val TextPairs: List<TextPair> = buildList {
         add(TextPair("Type #$hex on its pill", c, K.Surface2))
         for ((n, under) in listOf("Bg" to K.Bg, "Surface" to K.Surface)) add(TextPair("Type #$hex on its circle over $n", c, c.copy(alpha = 0.2f).compositeOver(under), large = true))
     }
+    // The interval timer on black: the countdown and the current round in ink, the other rounds at 50 percent, the bpm
+    // (60 dp) in its zone color or in ink, at 40 percent when held and 45 percent when paused, the paused countdown's
+    // outline at 55 percent. Symbols: Stop at 75 percent, the battery mark in the hottest zone color, Pause on ink, Play
+    // on the hottest zone color.
+    add(TextPair("TimerInk on Bg", K.TimerInk, K.Bg))
+    add(TextPair("TimerInk at 50 percent on Bg", K.TimerInk.copy(alpha = 0.5f).compositeOver(K.Bg), K.Bg))
+    for (a in listOf(0.4f, 0.45f, 0.55f, 0.75f)) add(TextPair("TimerInk at ${(a * 100).toInt()} percent on Bg", K.TimerInk.copy(alpha = a).compositeOver(K.Bg), K.Bg, large = true))
+    for ((zn, z) in listOf("Zone0" to K.Zone0, "Zone1" to K.Zone1, "Zone2" to K.Zone2, "Zone3" to K.Zone3, "Zone4" to K.Zone4)) add(TextPair("$zn on Bg", z, K.Bg, large = true))
+    add(TextPair("Black on TimerInk", Color.Black, K.TimerInk, large = true))
+    add(TextPair("Black on Zone4", Color.Black, K.Zone4, large = true))
     // The player's main button: black on white.
     add(TextPair("Black on the player's white button", Color.Black, Color.White))
     // A press on a tinted row or a chip (Surface3), and the Plan grid's today cell (AccentSoft).
@@ -192,6 +206,9 @@ val Inter = FontFamily(
     Font(R.font.inter_semibold, FontWeight.SemiBold),
     Font(R.font.inter_bold, FontWeight.Bold),
 )
+
+/** IBM Plex Sans Bold, bundled: the interval timer's one face. */
+val PlexBold = FontFamily(Font(R.font.ibm_plex_sans_bold, FontWeight.Bold))
 
 private fun t(size: Int, weight: FontWeight, line: Int, spacing: Float = 0f) =
     TextStyle(fontFamily = Inter, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = spacing.sp)

@@ -440,9 +440,9 @@ class HistoryScreenTest {
     @Test fun `each page keeps its scroll position, also across a saved state restore`() {
         io {
             plan(); lastWeek()
-            // Four sessions on each day of this week up to today (later ones count nowhere), so the Log scrolls too.
+            // Twelve sessions on each day of this week up to today (later ones count nowhere), so the Log scrolls on a Monday too.
             val days = (0L..6L).map { weekOf(today).plusDays(it) }.filter { it <= today }
-            dao.upsertSessions(days.flatMap { d -> (1L..4L).map { gym("$it$d", d).copy(startedAt = it) } })
+            dao.upsertSessions(days.flatMap { d -> (1L..12L).map { gym("$it$d", d).copy(startedAt = it) } })
             dao.upsertSetLogs((1..7).map { set("mon", 20.0 + it, 8, ex = "e$it", name = "Lift $it") })
         }
         val tester = StateRestorationTester(compose)

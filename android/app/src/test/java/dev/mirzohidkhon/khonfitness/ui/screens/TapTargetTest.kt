@@ -276,7 +276,7 @@ class TapTargetTest {
         TimerService.state.value = dev.mirzohidkhon.khonfitness.timer.TimerState("t1", "Bike intervals", dev.mirzohidkhon.khonfitness.timer.buildPhases(0, 60, 30, 4), remaining = 60.0)
         compose.runOnIdle { nav.navigate(Routes.timer("t1")) }
         compose.waitForIdle()
-        waitFor { shows("Round 1 of 4") }
+        waitFor { named("Pause") }
         assertTargets("Timer")
     }
 

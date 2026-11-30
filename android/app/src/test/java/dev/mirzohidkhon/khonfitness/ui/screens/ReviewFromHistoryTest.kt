@@ -56,7 +56,7 @@ class ReviewFromHistoryTest {
     private lateinit var nav: NavHostController
     private val dao get() = app.db.dao()
     private val zone = ZoneId.systemDefault()
-    private val day = LocalDate.now(zone).minusDays(1)
+    private val day = LocalDate.now(zone)
     private val gym = gymFixture(day, zone)
     private val cardio = cardioFixture(day, zone)
 

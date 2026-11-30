@@ -481,8 +481,9 @@ show one row per work interval for manual entry.
 - Open from Today when the item is an interval cardio exercise. Tap Start
   timer for a three-second preparation countdown. Work/rest phases then
   advance automatically.
-- Full-screen countdown. Phase color: warmup gray, work green, rest blue.
-  Big remaining seconds, round counter, total elapsed.
+- Full-screen countdown over a live heart rate graph of the run, one
+  column per section, colored by heart rate zone (DESIGN.md, "Cardio form
+  and interval timer"). The screen shows no words.
 - Three short beeps before each phase switch, one long beep at the end.
   Screen stays on. A foreground notification keeps it running when the
   phone is locked, with pause and stop.
@@ -544,6 +545,35 @@ show one row per work interval for manual entry.
 - A failed write leaves nothing of its draft. "Import all" goes on with the
   next draft, and the list is read again after each import or batch. The
   Import screen asks for one heart rate fill each time it opens.
+
+## Band heart rate
+
+- During an interval run the timer reads live heart rate from the owner's
+  Xiaomi Smart Band 9 over Bluetooth and shows it next to the countdown. The
+  link starts when the run begins (Start timer) and stops at finish, Stop,
+  or when the service ends. A stretch session never starts it. Mi Fitness
+  loses the band for that time and gets it back after the timer.
+- It needs Android 12 or newer, the Bluetooth connect permission, and the
+  band's 32-character key. Mi Fitness bonds the band; the app has
+  no pairing flow and no band picker.
+- Settings has a "Band heart rate" row under the maximum heart rate. Its
+  sheet takes the key, removes it after a confirm, and asks for the
+  permission. When Android no longer shows the permission dialog, the
+  button opens the app's settings page.
+- The key lives in its own DataStore file (`band_link`), apart from the
+  other settings. A backup does not carry it, and Reset does not remove
+  it; Remove key does. The app never logs it and never shows a saved key.
+- The run's trace is the list of the band's values with the run time of
+  each, one per second at most (a second value in the same second
+  replaces the first). A value joins it only while the run counts: not
+  paused, not in get ready, not before Start, not after the last round.
+  The graph draws it. The trace lives in memory only and is empty again
+  after Stop, the run's end, a new run, or the end of the timer service.
+  A removed key stops the link but keeps the trace. After process death
+  the graph starts again at the restore point.
+- The app stores no heart rate from the band. Nothing from the link, the
+  trace included, goes into Room, a timer snapshot, a session, the cardio
+  form, a backup, a log, or Health Connect.
 
 ## Heart rate
 

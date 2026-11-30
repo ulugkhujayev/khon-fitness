@@ -11,7 +11,9 @@ padded cards, per-item buttons, "Updated" lines.
 ## HIG mapping
 
 - Typeface: Inter, bundled, as the stand-in for SF Pro. Weights Regular,
-  Medium, Semibold, Bold only; no Light.
+  Medium, Semibold, Bold only; no Light. The interval timer is the one
+  exception: it uses IBM Plex Sans Bold, bundled with its OFL license in
+  `docs/IBM-PLEX-SANS-LICENSE.txt`.
 - Text styles at the default size: Large Title 34/41 bold, Title 1 28/34
   bold, Title 2 22/28 bold, Headline 17/22 semibold, Body 17/22, Subheadline
   15/20, Footnote 13/18, Caption 1 12/16, Caption 2 11/13. Tabular figures
@@ -25,7 +27,8 @@ padded cards, per-item buttons, "Updated" lines.
   accent, green or red fill are black.
 - Contrast: every text color on every fill it sits on reads at 4.5:1 or
   more (3:1 for 18 sp bold and up, and for symbols), placeholders
-  included, the timer's and the stretch player's phase fills too.
+  included, the stretch player's phase fill and the interval timer's
+  black too.
   `TextPairs` in `Theme.kt` lists the pairs and `ContrastTest` checks
   them; it also fails a raw color (hex, or white or black at an alpha)
   for text in the screens, so every such color is a token in `K`. Off
@@ -645,22 +648,61 @@ Two lines, 88 px total, hairline between rows.
 - Notes: Effort (1 to 10, spoken "Effort, 1 to 10") and Note. Under them
   a red text button, "Delete session" for a saved session or "Discard"
   for a new one, asks in a confirm sheet first.
-- The interval timer fills the screen in the phase's color: #14532d for
-  work, #1e3a5f for rest, #3a3a40 for warm-up, black while ready,
-  counting in, paused or done. Stop sits on the left of the top bar. Both
-  sides are 64 dp wide, so the exercise name stays centered as a heading.
-- In the middle: the phase word in headline at 75 percent white (screen
-  readers hear it when it changes), the countdown 96 bold with tabular
-  figures, "Round 2 of 4" 24 semibold, "Next: rest 0:30" in body, and
-  "Elapsed 1:08 of 4:30" in subheadline at 75 percent white (60 percent
-  read at 4.4:1 on the work green). Every secondary line on the player
-  fills, the battery note included, is white at 75 percent
-  (`K.OnPhaseMuted`).
-- At the bottom, while the phone may stop the app with the screen off:
-  "If the timer stops when the screen is off, allow Khon to run in the
-  background in battery settings." (no phone maker named) and a
-  "Battery settings" text button that opens the app's settings page.
-  Then Start timer, Pause or Resume as the one primary button.
+- The interval timer is a live heart rate graph on black (#000000), drawn
+  in a warm white ink (#f5f1ea). It shows no words: no title, no phase
+  name, no "Round 2 of 4", no "bpm". Every text size on it is fixed in dp,
+  so the system font size does not move or clip anything. Sizes below are
+  for the 360 x 780 dp screen.
+- Top: Stop at the left, a 48 dp ring with a square. The bpm at the right
+  in Plex Bold 60, in the color of its zone. Under them the countdown in
+  Plex Bold 136 with tabular figures, left aligned at 12 dp. A countdown
+  that would not fit between the 12 dp sides, such as "10:00", gets a
+  smaller size; "0:07" and "2:32" keep 136.
+- The graph takes the rest of the height. Each section of the run is a
+  column as wide as its seconds, 3 dp apart, so any interval exercise
+  fits: no warm-up, one round, twelve rounds. Work columns are orange
+  #ff8c1a at 10 percent; warm-up and rest are white at 3.5 percent. A 5 dp
+  ink bar sits over the current section, and the work rounds' numbers sit
+  under their columns in Plex Bold 17: the current one in ink, the others
+  at 50 percent. A column narrower than 14 dp gets no number.
+- The curve is a filled area from the bottom, on a range of 44 to 103
+  percent of max. It never crosses from one column to the next. Each piece
+  takes the zone color of its two values' mean: below 60 percent of max
+  #5b3fd0, 60 to 70 #c03fa8, 70 to 80 #f0474a, 80 to 90 #ff8c1a, 90 and up
+  #ffe14d. A piece over a gap of more than 6 s has a dashed top edge. The
+  goal band, 85 to 95 percent of max, is hatched in yellow in the work
+  columns. Black fades in over the lower part of the graph. A vertical
+  ink line marks now; the newest value has a filled ink dot.
+- States. Held (8 to 20 s after the last value): the bpm in ink at 40
+  percent, a dotted line from the newest value to now and a hollow dot
+  there. Searching: no bpm number, no dot, the curve so far stays. No band
+  at all (no key, no permission, or no value yet in this run): the
+  countdown grows to 156, the graph has no goal band, and each section
+  fills with ink as its time passes (the current one at 92 percent, past
+  work at 42, past rest and warm-up at 16). A link that drops after it
+  sent values keeps the curve, with no bpm and no dot. No max heart rate:
+  curve and bpm in ink, no goal band, a range of 80 to 190 bpm.
+- Paused and Ready (before Start): the countdown is an outline at 55
+  percent, the curve is at 32 percent, the now line is dashed, the bpm is
+  ink at 45 percent, and the bottom button is Play on a yellow #ffe14d
+  circle. Get ready shows the one digit, solid, with Pause. No run, or a
+  done one: black with Stop only.
+- Held and paused bpm are ink, not a faded zone color: a zone color at 40
+  percent reads at about 1.6:1 on black. Inactive round numbers are 50
+  percent, not 38: 17 dp bold is body text and needs 4.5:1.
+- Bottom: Pause on a 68 dp ink circle, or Play on yellow. Debug builds add
+  a small "×60" switch at the bottom left.
+- When the phone may stop the app with the screen off, a 48 dp ring with a
+  yellow battery and alert mark sits right of Stop. It opens the app's
+  settings page. It takes no other room, so nothing moves when it goes.
+- Screen readers: "Stop"; "Start timer", "Pause" or "Resume"; the
+  battery button speaks "If the timer stops when the screen is off, allow
+  Khon to run in the background in battery settings." The countdown
+  carries the section as a polite live region ("Warm-up", "Work, round 2
+  of 4", "Rest, round 2 of 4", "Paused", "Ready", "Get ready"), so the
+  section is announced when it changes and the digits never are. The bpm
+  is "Heart rate 142 beats per minute, 78 percent of max" or "Heart rate,
+  no signal", not a live region. The graph is one node, "Heart rate graph".
 
 ## Frame
 
@@ -725,6 +767,21 @@ Each row speaks as one line with full unit words.
 The "Maximum heart rate" sheet holds one elevated group with a "Maximum"
 row and a number widget in bpm (the measured value as its placeholder),
 then a full-width Save, dim while the value is outside 100 to 230.
+
+"Band heart rate" sits under it in the Health group, in the same row
+style. The value on the right is "Off" with no key saved, "Needs
+Bluetooth permission" with a key and no permission, and "On" with both.
+Its sheet starts with one muted paragraph on what the link does and that
+Mi Fitness loses the band during the timer. With no key saved, a "Band
+key" group title, an elevated field in monospace (no autocorrect, no
+suggestions), and a full-width Save, dim until the text is 32 hex
+characters (an `0x` prefix and upper case are fine). Text that is not a
+key shows "The key has 32 characters, 0 to 9 and a to f." in red under
+the field. With a key saved, an elevated "Key saved" row, an "Allow
+Bluetooth" primary button while the permission is missing, and a red
+"Remove key" text button that asks in a confirm sheet first. The sheet
+never shows a saved key, not even part of it. Below Android 12 the sheet
+says only "Needs Android 12 or newer."
 
 The target sheets ("Target bodyweight", "Target est. 1RM", "Target reps")
 follow it: one elevated group with a "Target" row and a number widget in kg

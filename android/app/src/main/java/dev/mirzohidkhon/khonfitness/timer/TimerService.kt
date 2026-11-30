@@ -30,7 +30,9 @@ import dev.mirzohidkhon.khonfitness.R
 import dev.mirzohidkhon.khonfitness.band.BandConnector
 import dev.mirzohidkhon.khonfitness.band.BandKey
 import dev.mirzohidkhon.khonfitness.band.BandLink
+import dev.mirzohidkhon.khonfitness.band.HeartPoint
 import dev.mirzohidkhon.khonfitness.band.LiveHeart
+import dev.mirzohidkhon.khonfitness.band.plusSample
 import dev.mirzohidkhon.khonfitness.band.RfcommConnector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -281,7 +284,8 @@ class TimerService : Service() {
                 if (!permitted || hex == null || linkRun != s.runId) return@collect
                 runCatching {
                     BandLink(BandKey.secretOf(hex), connector(context), onHeart = { heartState.value = it }, phoneName = Build.MODEL.orEmpty(),
-                        sdk = Build.VERSION.SDK_INT, now = SystemClock::elapsedRealtime, log = { Log.i(BAND_TAG, it) }).also { link = it }.start()
+                        sdk = Build.VERSION.SDK_INT, now = SystemClock::elapsedRealtime, log = { Log.i(BAND_TAG, it) },
+                        onSample = { bpm -> addSample(s.runId, bpm) }).also { link = it }.start()
                 }.onFailure { dropLink() }
                 }
             } catch (e: CancellationException) {
@@ -297,6 +301,7 @@ class TimerService : Service() {
         linking = null
         linkRun = null
         dropLink()
+        traceState.value = emptyList()
     }
 
     /** Ends the current band link and shows Off; the run, and the wish for a link, stay. */
@@ -512,6 +517,20 @@ class TimerService : Service() {
         private val heartState = MutableStateFlow<LiveHeart>(LiveHeart.Off)
         /** The band's heart rate during an interval run; [LiveHeart.Off] whenever no band link is wanted. */
         val heart: StateFlow<LiveHeart> = heartState.asStateFlow()
+        private val traceState = MutableStateFlow<List<HeartPoint>>(emptyList())
+        /**
+         * The band's values of the current interval run, on its run time. Memory only: it is never stored, and it is
+         * empty again when the link of the run ends (Stop, the run's end, a new run, the service's end).
+         */
+        val trace: StateFlow<List<HeartPoint>> = traceState.asStateFlow()
+
+        /** A value from the band link of run [runId]; it joins [trace] only while that run is counting. */
+        private fun addSample(runId: String, bpm: Int) {
+            runCatching {
+                val s = state.value
+                if (acceptsSample(s, runId)) traceState.update { it.plusSample(s!!.elapsed.toFloat(), bpm) }
+            }
+        }
         private const val BAND_TAG = "KhonBand"
         /** How the service reaches the band; tests put a fake socket here. */
         @Volatile internal var bandConnector: (Context) -> BandConnector = ::RfcommConnector
@@ -633,6 +652,9 @@ internal suspend fun stillOpen(repo: dev.mirzohidkhon.khonfitness.data.KhonRepos
     else repo.session(s.sessionId).first()?.finished == false
 
 data class FinishedTimer(val sessionId: String, val elapsedSec: Int, val early: Boolean)
+
+/** A band value of run [runId] counts for the trace only while that run is counting: not paused, not before Start, not in get ready, not done. */
+internal fun acceptsSample(s: TimerState?, runId: String): Boolean = s != null && s.active && s.runId == runId
 
 fun mmss(seconds: Double): String { val s = kotlin.math.ceil(seconds).toInt().coerceAtLeast(0); return "%d:%02d".format(s / 60, s % 60) }
 

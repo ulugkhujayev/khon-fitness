@@ -24,7 +24,8 @@ fun interface BandConnector {
 /**
  * Holds the band for one run: connect, log in, stream heart rate, and connect again after each drop, until [stop],
  * a refused login, an unsupported band, or no bonded band. All work runs on its own threads; [onHeart] gets each
- * new value and never anything after [stop] returns. [now] is a monotonic clock in milliseconds.
+ * new value and [onSample] each bpm the band sends, neither anything after [stop] returns. [now] is a monotonic clock
+ * in milliseconds.
  */
 class BandLink(
     private val secret: ByteArray,
@@ -37,6 +38,7 @@ class BandLink(
     private val log: (String) -> Unit = {},
     private val dropRetryMs: Long = DROP_RETRY_MS,
     private val tickMs: Long = 500,
+    private val onSample: (Int) -> Unit = {},
 ) {
     private val lock = Object()
     private val writeLock = Object()
@@ -165,6 +167,7 @@ class BandLink(
                 lastBpm = e.bpm
                 lastAt = now()
                 publish(LiveHeart.of(lastBpm, lastAt, lastAt!!))
+                if (!closed) onSample(e.bpm)
             }
         }
         return false

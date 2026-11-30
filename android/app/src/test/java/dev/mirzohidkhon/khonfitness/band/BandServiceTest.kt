@@ -274,4 +274,100 @@ class BandServiceTest {
         assertNotEquals(LiveHeart.Off, TimerService.heart.value)
         assertEquals(run.runId, TimerService.state.value!!.runId)
     }
+
+    private fun sock(n: Int = 0) = connector.sockets[n] as FakeBandSocket
+    private val trace get() = TimerService.trace.value
+
+    /** The run as counting at [elapsed] s of run time; the service loop does not run while the test holds the clock. */
+    private fun at(elapsed: Double, paused: Boolean = false) {
+        TimerService.state.value = TimerService.state.value!!.copy(preparation = 0.0, elapsed = elapsed, paused = paused)
+    }
+
+    private fun sample(bpm: Int) {
+        sock().push(band().stats(bpm))
+        awaitMain("the bpm $bpm shows") { TimerService.heart.value == LiveHeart.Live(bpm) }
+    }
+
+    private fun traced(bpm: Int) {
+        sock().push(band().stats(bpm))
+        awaitMain("the bpm $bpm joins the trace") { trace.lastOrNull()?.bpm == bpm }
+    }
+
+    @Test fun `H1 samples at 10, 12 and 15 s of run time are the trace, in order`() {
+        beginLoggedIn(work = 600)
+        at(10.0); traced(120)
+        at(12.0); traced(125)
+        at(15.0); traced(131)
+        assertEquals(listOf(HeartPoint(10f, 120), HeartPoint(12f, 125), HeartPoint(15f, 131)), trace)
+    }
+
+    @Test fun `H3 two samples in one second of run time leave one point with the second value`() {
+        beginLoggedIn(work = 600)
+        at(20.2); traced(140)
+        at(20.7); traced(143)
+        assertEquals(listOf(HeartPoint(20.7f, 143)), trace)
+    }
+
+    @Test fun `H2 samples in get ready and in a pause change heart but add no point`() {
+        beginLoggedIn(work = 600)
+        assertTrue(TimerService.state.value!!.preparing)
+        sample(150)
+        idleReal(100)
+        assertEquals(emptyList<HeartPoint>(), trace)
+        at(30.0); traced(151)
+        at(31.0, paused = true)
+        sample(152)
+        idleReal(100)
+        assertEquals(listOf(HeartPoint(30f, 151)), trace)
+    }
+
+    @Test fun `H4 Stop empties the trace`() {
+        beginLoggedIn(work = 600)
+        at(10.0); traced(120)
+        send(TimerService.ACTION_STOP)
+        assertEquals(emptyList<HeartPoint>(), trace)
+    }
+
+    @Test fun `H4 a new run starts with an empty trace`() {
+        beginLoggedIn(work = 600)
+        at(10.0); traced(120)
+        send(TimerService.ACTION_START, "b")
+        assertEquals(emptyList<HeartPoint>(), trace)
+    }
+
+    @Test fun `H4 the service's end empties the trace`() {
+        beginLoggedIn(work = 600)
+        at(10.0); traced(120)
+        controller!!.destroy()
+        controller = null
+        assertEquals(emptyList<HeartPoint>(), trace)
+    }
+
+    @Test fun `H4 a removed key keeps the trace`() {
+        beginLoggedIn(work = 600)
+        at(10.0); traced(120)
+        runBlocking { BandKey.of(app).clear() }
+        awaitMain("Off once the key is gone") { TimerService.heart.value == LiveHeart.Off }
+        assertEquals(listOf(HeartPoint(10f, 120)), trace)
+    }
+
+    @Test fun `H4 H6 the run's end empties the trace, and no trace value reaches the snapshot or the export`() {
+        beginLoggedIn(work = 5)
+        var steps = 0
+        while (TimerService.state.value?.active != true && steps++ < 200) main.idleFor(Duration.ofMillis(50))
+        assertTrue(TimerService.state.value!!.active)
+        traced(187)
+        main.idleFor(Duration.ofMillis(1_100))
+        traced(193)
+        val snapshots = app.getSharedPreferences("timer_snapshot", android.content.Context.MODE_PRIVATE)
+        val during = snapshots.all.values.joinToString("\n")
+        loopToEnd()
+        awaitMain("the run ends") { TimerService.finished.value != null }
+        assertEquals(emptyList<HeartPoint>(), trace)
+        val after = snapshots.all.values.joinToString("\n")
+        val export = runBlocking { app.repo.exportJson() }
+        assertTrue(during.isNotEmpty())
+        for ((name, text) in listOf("live snapshot" to during, "staged run" to after, "export" to export))
+            for (bpm in listOf(187, 193)) assertFalse("$name holds $bpm", Regex("\\b$bpm\\b").containsMatchIn(text))
+    }
 }

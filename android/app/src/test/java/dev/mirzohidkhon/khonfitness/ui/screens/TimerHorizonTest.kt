@@ -183,7 +183,8 @@ class TimerHorizonTest {
         named("Get ready")
     }
 
-    @Test fun `H13 no state and a done run show Stop only`() {
+    @Test fun `H13 no state and a done run show Stop only, also without the battery exemption`() {
+        batteryOk = false
         for (st in listOf(null, MockupSession.state(0.0).copy(index = 8))) {
             show(st, LiveHeart.Off, emptyList())
             val labels = all().mapNotNull { spoken(it) }
@@ -284,6 +285,7 @@ class TimerHorizonTest {
             assertEquals(section, listOf(section), live.map { spoken(it) })
             assertEquals(LiveRegionMode.Polite, live.single().config[SemanticsProperties.LiveRegion])
             assertNull(named(HEART_GRAPH).config.getOrNull(SemanticsProperties.LiveRegion))
+            assertEquals(emptyList<SemanticsNode>(), generateSequence(countdown()) { it.parent }.filter { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }.toList())
             if (f.heart != LiveHeart.Off) assertEquals(heartSpoken(f.heart, MockupSession.MAX), spoken(bpm()))
             if (f.heart != LiveHeart.Off) assertNull(bpm().config.getOrNull(SemanticsProperties.LiveRegion))
         }

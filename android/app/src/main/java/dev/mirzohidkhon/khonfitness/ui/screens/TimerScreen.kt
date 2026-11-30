@@ -206,7 +206,7 @@ fun TimerContent(
                     val side = 14.dp.toPx()
                     drawRoundRect(K.TimerInk.copy(alpha = 0.75f), Offset(center.x - side / 2, center.y - side / 2), Size(side, side), CornerRadius(2.dp.toPx()))
                 }
-                if (!batteryOk) RoundButton(BATTERY_NOTE, Modifier.offset(72.dp, 14.dp), onBattery) { batteryMark() }
+                if (!batteryOk && st != null) RoundButton(BATTERY_NOTE, Modifier.offset(72.dp, 14.dp), onBattery) { batteryMark() }
                 if (st != null) {
                     Bpm(heart, maxHr, dim, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 16.dp))
                     val text = if (st.preparing) kotlin.math.ceil(st.preparation).toInt().toString() else mmss(st.remaining)
@@ -240,7 +240,8 @@ private fun Countdown(text: String, label: String, outlined: Boolean, large: Boo
         val style = countdownStyle(size, spacing)
         val natural = remember(text, size, px) { measurer.measure(text, style, softWrap = false).size.width / px }
         val scale = if (natural > room - FIT_MARGIN_DP) (room - FIT_MARGIN_DP) / natural else 1f
-        Box(Modifier.semantics { contentDescription = label; liveRegion = LiveRegionMode.Polite }) {
+        Box {
+            Box(Modifier.matchParentSize().semantics { contentDescription = label; liveRegion = LiveRegionMode.Polite })
             Text(
                 text, color = if (outlined) K.TimerInk.copy(alpha = 0.55f) else K.TimerInk, maxLines = 1, softWrap = false,
                 style = countdownStyle(size * scale, spacing * scale).let { if (outlined) it.copy(drawStyle = Stroke(2f * px)) else it },

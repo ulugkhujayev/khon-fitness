@@ -50,8 +50,11 @@ class HeartAccess(val status: () -> HcStatus, val granted: suspend () -> Boolean
     }
 }
 
+/** The name of [BAND_ORIGIN] on the heart rate sheet: it is no installed package. */
+const val BAND_SOURCE_LABEL = "Band, live in Khon"
+
 fun appLabel(context: Context, pkg: String): String =
-    runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+    if (pkg == BAND_ORIGIN) BAND_SOURCE_LABEL else runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
 
 @Composable
 fun HeartDataScreen(

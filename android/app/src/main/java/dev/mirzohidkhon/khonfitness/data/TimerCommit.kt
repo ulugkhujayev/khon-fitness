@@ -44,6 +44,10 @@ interface TimerControl {
     /** Brings the timer back from its snapshot, as after a process death. */
     fun resume()
     fun resultPending(): Boolean
+    /** Stops the live timer as [halt] when its run is [sessionId]'s; true when it did. */
+    suspend fun haltFor(sessionId: String): Boolean = false
+    /** Removes the timer snapshot while it holds [sessionId]'s run. */
+    fun clearFor(sessionId: String) {}
 
     object None : TimerControl {
         override suspend fun halt() {}

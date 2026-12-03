@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -56,8 +57,8 @@ class BandHrFillTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KhonDatabase::class.java).build()
         dao = db.dao()
-        repo = KhonRepository(dao, clocks = clocks, zone = { TEST_ZONE }, requestFill = { fill.fillHeartRate() })
-        writer = BandHrWriter(dao, scope) { repo.generation }
+        writer = BandHrWriter(dao, scope)
+        repo = KhonRepository(dao, clocks = clocks, zone = { TEST_ZONE }, requestFill = { fill.fillHeartRate() }, drainBand = { writer.drained() })
         fill = HeartFill(dao, CombinedHeartSource(heart, band(dao)), scope, { repo.generation }, clocks, { TEST_ZONE })
     }
 
@@ -297,12 +298,13 @@ class BandHrFillTest {
         try { CombinedHeartSource(heart, BandHeartSource(dao, writer)).records(range); fail("propagates") } catch (e: CancellationException) { assertSame(stop, e) }
     }
 
-    @Test fun `C22 a failed band query with good Health Connect data fails and writes nothing`() = runBlocking {
+    @Test fun `C22 C32 a failed band query with good Health Connect data is BAND_FAILED and writes nothing`() = runBlocking {
         close()
         open(band = { d -> BandHeartSource(object : KhonDao by d { override suspend fun bandHrIn(fromMs: Long, toMs: Long) = error("band query") }, writer) })
         run("c"); band("c")
         heart.answer = { miEveryMinute(t, 35) }
-        assertEquals(HrReread.FAILED, fill.rereadHeartRate("c"))
+        assertEquals(HrReread.BAND_FAILED, fill.rereadHeartRate("c"))
+        assertEquals(emptyList<HrRange>(), heart.calls)
         assertNull(row("c"))
         fill.fillHeartRate()
         awaitPasses(1)
@@ -336,5 +338,21 @@ class BandHrFillTest {
                 else -> assertNull(name, row("c"))
             }
         }
+    }
+
+    @Test fun `C31 a provider read cancelled inside a pass ends that pass only, the next pass fills`() = runBlocking {
+        run("c"); band("c")
+        val cancelled = CompletableDeferred<Unit>()
+        heart.answer = { cancelled.complete(Unit); throw CancellationException("one provider read cancelled") }
+        fill.fillHeartRate()
+        withTimeout(5_000) { cancelled.await() }
+        awaitPasses(1)
+        assertTrue(scope.isActive)
+        assertNull(row("c"))
+        heart.answer = { emptyList() }
+        fill.fillHeartRate()
+        awaitPasses(2)
+        assertEquals(BAND_ORIGIN, row("c")!!.origin)
+        assertEquals(HrState.FILLED, row("c")!!.state)
     }
 }

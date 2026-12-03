@@ -575,9 +575,16 @@ show one row per work interval for manual entry.
   `band_hr` table: the run's session, the wall time when the value
   arrived, and the bpm. A pause and get ready count too; the read range
   cuts what does not belong. Two values at the same millisecond keep the
-  first. A value for a deleted session, or one queued before a backup
-  import or a reset, is dropped. A failed write is dropped and the run
-  goes on. Values queued but not written when the process dies are lost.
+  first. A value for a deleted session is dropped. A failed write is
+  dropped and the run goes on. Values queued but not written when the
+  process dies are lost.
+- A delete of the run's session, a Replace import, and a reset first
+  stop the live run they remove (a delete stops only its own session's
+  run), so its link sends nothing more. Then every value received so far
+  is written, and only then does the delete or the import run. A failed
+  delete, import, or reset keeps those values, and the stopped run comes
+  back from its snapshot. A Merge import does not stop the run, and its
+  values keep going to its session.
 - The heart rate fill reads these values by time, of any session, next
   to Health Connect (see Heart rate). They go with their session's
   delete, a Replace import, and a reset. They are not in the backup:
@@ -680,8 +687,9 @@ nothing. The maximum is always the measured one.
 - The sheet has "Read again" (not without a range) and "Remove" (only
   while a row that is not off exists; it asks first). After "Read again"
   the rows show the state: the new facts, "Waiting for data", "No data",
-  or "Not read". A read that fails shows one line, "Health Connect did not
-  answer". The line belongs to the open sheet, its range, and the row it
+  or "Not read". A read that fails shows one line: "Khon could not read
+  its stored band heart rate" when the stored band values could not be
+  read, else "Health Connect did not answer". The line belongs to the open sheet, its range, and the row it
   showed at the tap. Remove, "Use this time range", a range change (also
   one that goes back), a new row, a closed sheet, a rotation, or leaving
   the screen clears it. Remove, a closed sheet,

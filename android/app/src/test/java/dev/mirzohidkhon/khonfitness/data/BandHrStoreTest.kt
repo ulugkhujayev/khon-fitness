@@ -4,6 +4,10 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -30,13 +35,25 @@ class BandHrStoreTest {
     private lateinit var writer: BandHrWriter
     private lateinit var scope: CoroutineScope
     private val t = at(18, 0)
+    private val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+    /** A live timer run of [live]; each call is an event. */
+    private val timer = object : TimerControl {
+        @Volatile var live: String? = null
+        override suspend fun halt() { events += "halt"; live = null }
+        override suspend fun haltFor(sessionId: String): Boolean = (live == sessionId).also { if (it) { events += "halt $sessionId"; live = null } }
+        override fun clear() { events += "clear" }
+        override fun clearFor(sessionId: String) { events += "clear $sessionId" }
+        override fun resume() { events += "resume" }
+        override fun resultPending(): Boolean = false
+    }
 
     @Before fun open() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KhonDatabase::class.java).build()
         dao = db.dao()
-        repo = KhonRepository(dao, clocks = FakeClocks(at(19, 0)), zone = { TEST_ZONE })
-        writer = BandHrWriter(dao, scope) { repo.generation }
+        writer = BandHrWriter(dao, scope)
+        repo = KhonRepository(dao, clocks = FakeClocks(at(19, 0)), zone = { TEST_ZONE }, timer = timer, drainBand = { writer.drained() })
     }
 
     @After fun close() { scope.cancel(); db.close() }
@@ -51,6 +68,15 @@ class BandHrStoreTest {
     private suspend fun rows() = dao.bandHrOnce()
     private fun failOn(table: String, op: String) =
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_$op BEFORE $op ON $table BEGIN SELECT RAISE(ABORT, 'boom'); END")
+
+    /** Every value written to `band_hr` goes to a log table too, which no clear touches. */
+    private fun logInserts() = db.openHelper.writableDatabase.run {
+        execSQL("CREATE TABLE inserted (bpm INTEGER NOT NULL)")
+        execSQL("CREATE TRIGGER log_insert AFTER INSERT ON band_hr BEGIN INSERT INTO inserted VALUES (NEW.bpm); END")
+    }
+    private fun inserted(): List<Int> = db.openHelper.readableDatabase.query("SELECT bpm FROM inserted ORDER BY rowid").use { c ->
+        buildList { while (c.moveToNext()) add(c.getInt(0)) }
+    }
 
     /** Holds the consumer before its next write until [release]; [reached] completes when it stopped there. */
     private inner class Hold {
@@ -115,16 +141,21 @@ class BandHrStoreTest {
         assertEquals(emptyList<BandHr>(), rows())
     }
 
-    @Test fun `C11 a value queued before a delete leaves no row in either order`() = runBlocking {
+    @Test fun `C11 a value queued before a delete is written first and deleted with the session`() = runBlocking {
         run("a")
+        logInserts()
         writer.record("a", t, 140)
         drained()
         val hold = Hold()
         writer.record("a", t + 1, 141)
         hold.reached.await()
-        repo.deleteSession("a")
+        val delete = async(Dispatchers.Default) { repo.deleteSession("a") }
+        delay(300)
+        assertTrue(delete.isActive)
         hold.release()
+        delete.await()
         drained()
+        assertEquals(listOf(140, 141), inserted())
         assertEquals(emptyList<BandHr>(), rows())
     }
 
@@ -157,30 +188,130 @@ class BandHrStoreTest {
         assertEquals(before, rows())
     }
 
-    @Test fun `C18 a value queued before Replace restores the same unfinished session is dropped`() = runBlocking {
+    @Test fun `C18 Replace halts the run and writes the queued value before its clear, which takes it`() = runBlocking {
         run("a")
         val file = repo.exportJson()
-        val hold = Hold()
+        run("b")
+        logInserts()
+        timer.live = "a"
+        val held = Hold()
         writer.record("a", t, 140)
-        hold.reached.await()
-        repo.importJson(file, replace = true)
-        hold.release()
-        drained()
+        held.reached.await()
+        val replace = async(Dispatchers.Default) { repo.importJson(file, replace = true); events += "replaced" }
+        delay(300)
+        assertTrue(replace.isActive)
+        assertEquals(listOf("halt"), events)
+        assertEquals(listOf("a", "b"), dao.sessionsOnce().map { it.id }.sorted())
+        held.release()
+        replace.await()
+        assertEquals(listOf("halt", "clear", "replaced"), events)
+        assertEquals(listOf(140), inserted())
         assertEquals(emptyList<BandHr>(), rows())
         assertEquals(listOf("a"), dao.sessionsOnce().map { it.id })
     }
 
-    @Test fun `C18 a value queued before a delete and a Merge import of the same id is dropped`() = runBlocking {
-        run("a")
+    @Test fun `C29 a delete halts the session's live run and writes its queued values first, a Merge copy gets none`() = runBlocking {
+        run("a"); run("b")
         val file = repo.exportJson()
-        val hold = Hold()
+        timer.live = "a"
+        val held = Hold()
         writer.record("a", t, 140)
-        hold.reached.await()
-        repo.deleteSession("a")
+        held.reached.await()
+        val delete = async(Dispatchers.Default) { repo.deleteSession("a"); events += "deleted" }
+        delay(300)
+        assertTrue(delete.isActive)
+        assertEquals(listOf("halt a"), events)
+        held.release()
+        delete.await()
+        assertEquals(listOf("halt a", "clear a", "deleted"), events)
+        assertEquals(emptyList<BandHr>(), rows())
         repo.importJson(file, replace = false)
         assertTrue(dao.session("a")!!.finishedAt == null)
-        hold.release()
         drained()
+        assertEquals(emptyList<BandHr>(), rows())
+
+        events.clear()
+        timer.live = "b"
+        repo.deleteSession("a")
+        assertEquals(listOf("clear a"), events)
+        assertEquals("b", timer.live)
+    }
+
+    @Test fun `C29 a failed delete brings the halted run back and keeps its values`() = runBlocking {
+        run("a")
+        timer.live = "a"
+        writer.record("a", t, 140)
+        failOn("sessions", "DELETE")
+        try { repo.deleteSession("a"); fail("the delete throws") } catch (e: Exception) { Unit }
+        assertEquals(listOf("halt a", "resume"), events)
+        assertEquals(listOf(BandHr("a", t, 140)), rows())
+        assertEquals(listOf("a"), dao.sessionsOnce().map { it.id })
+    }
+
+    @Test fun `C30 a failed Replace, reset or Merge loses no queued value`() = runBlocking {
+        run("a")
+        val file = repo.exportJson()
+        writer.record("a", t, 139)
+        drained()
+        failOn("sessions", "DELETE")
+        failOn("eating_window", "INSERT")
+        val after = mutableListOf<List<Int>>()
+        for (index in 0..2) {
+            val hold = Hold()
+            writer.record("a", t + index + 1, 140 + index)
+            hold.reached.await()
+            val operation = async(Dispatchers.Default) {
+                runCatching {
+                    when (index) {
+                        0 -> repo.importJson(file, replace = true)
+                        1 -> repo.resetToSeed()
+                        else -> repo.importJson(file, replace = false)
+                    }
+                }.exceptionOrNull()
+            }
+            withTimeoutOrNull(500) { operation.join() }
+            hold.release()
+            assertNotNull(operation.await())
+            drained()
+            assertEquals("a", dao.session("a")?.id)
+            after += rows().map { it.bpm }
+        }
+        assertEquals(listOf(listOf(139, 140), listOf(139, 140, 141), listOf(139, 140, 141, 142)), after)
+        assertEquals(listOf("halt", "resume", "halt", "resume"), events)
+    }
+
+    @Test fun `C31 a cancelled write is dropped and the writer goes on`() = runBlocking {
+        run("a")
+        var first = true
+        val cancelOnce = object : KhonDao by dao {
+            override suspend fun recordBandHr(sessionId: String, timeMs: Long, bpm: Int) {
+                if (first) { first = false; throw kotlinx.coroutines.CancellationException("one write cancelled") }
+                dao.recordBandHr(sessionId, timeMs, bpm)
+            }
+        }
+        val subject = BandHrWriter(cancelOnce, scope)
+        subject.record("a", t, 139)
+        subject.record("a", t + 1, 142)
+        withTimeout(2_000) { subject.drained() }
+        assertTrue(scope.isActive)
+        assertEquals(listOf(142), rows().map { it.bpm })
+    }
+
+    @Test fun `C31 drained returns at once when the writer's own scope ended, before and after`() = runBlocking {
+        run("a")
+        val own = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val subject = BandHrWriter(dao, own)
+        val reached = CompletableDeferred<Unit>()
+        subject.beforeWrite = { reached.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        subject.record("a", t, 140)
+        reached.await()
+        val waiting = async(Dispatchers.Default) { subject.drained() }
+        delay(100)
+        assertTrue(waiting.isActive)
+        own.cancel()
+        withTimeout(2_000) { waiting.await() }
+        withTimeout(2_000) { subject.drained() }
+        subject.record("a", t + 1, 141)
         assertEquals(emptyList<BandHr>(), rows())
     }
 
@@ -200,7 +331,7 @@ class BandHrStoreTest {
     @Test fun `C16 values after a restore append to the rows before`() = runBlocking {
         run("a")
         writer.record("a", t, 140); drained()
-        val restarted = BandHrWriter(dao, scope) { repo.generation }
+        val restarted = BandHrWriter(dao, scope)
         restarted.record("a", t + 5_000, 141)
         restarted.record("a", t, 199)
         withTimeout(10_000) { restarted.drained() }

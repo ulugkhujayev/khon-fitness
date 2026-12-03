@@ -128,7 +128,8 @@ fun programLogs(sessionId: String, detail: ProgramDetail, previous: Map<String, 
 /**
  * The app's data. [since] and [origins] live in DataStore; without [origins] no session has an origin, so a swap never
  * updates the program. [clocks] give every clock fact; [requestFill] asks the heart rate fill to run and never waits.
- * [timer] is the running timer that a Replace import and a reset stop.
+ * [timer] is the running timer that a Replace import and a reset stop, and a delete of its session. [drainBand]
+ * returns when every band value received so far is written or dropped ([BandHrWriter.drained]).
  */
 class KhonRepository(
     private val dao: KhonDao,
@@ -138,6 +139,7 @@ class KhonRepository(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val requestFill: () -> Unit = {},
     private val timer: TimerControl = TimerControl.None,
+    private val drainBand: suspend () -> Unit = {},
 ) {
     private val generationCounter = AtomicLong()
 
@@ -378,12 +380,24 @@ class KhonRepository(
     fun heartFill(source: HeartSource, scope: CoroutineScope): HeartFill = HeartFill(dao, source, scope, { generation }, clocks, zone)
     fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
     val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
-    /** A session with its logs, then its origin, under the origin lock. */
-    suspend fun deleteSession(sessionId: String) {
-        originLock.withLock {
-            dao.deleteSessionWithLogs(sessionId)
-            origins?.remove(sessionId)
+    /**
+     * A session with its logs and band values, then its origin, under the origin lock. Under [timerLock] first: a live
+     * timer run of this session stops, so its band link sends nothing more, and every band value received before is
+     * written. A failed delete brings that run back from its snapshot; a done one removes the session's snapshot.
+     */
+    suspend fun deleteSession(sessionId: String) = timerLock.withLock {
+        val halted = timer.haltFor(sessionId)
+        try {
+            drainBand()
+            originLock.withLock {
+                dao.deleteSessionWithLogs(sessionId)
+                origins?.remove(sessionId)
+            }
+        } catch (e: Throwable) {
+            if (halted) timer.resume()
+            throw e
         }
+        timer.clearFor(sessionId)
     }
     /**
      * The swap from [log]'s row: every set at its block and slot, and, when [updateProgram], the program row at that
@@ -464,13 +478,14 @@ class KhonRepository(
     }
 
     /**
-     * A write that replaces every session ([importJson] with replace, [resetToSeed]): the timer stops first, and its
-     * snapshot goes only after the write succeeded. A failed write keeps the old data and the snapshot, and the timer
-     * comes back from it.
+     * A write that replaces every session ([importJson] with replace, [resetToSeed]): the timer stops first, every band
+     * value received before is written, and the snapshot goes only after the write succeeded. A failed write keeps the
+     * old data and the snapshot, and the timer comes back from it.
      */
     private suspend fun replacingTimer(write: suspend () -> Unit) = timerLock.withLock {
         timer.halt()
         try {
+            drainBand()
             write()
         } catch (e: Throwable) {
             timer.resume()

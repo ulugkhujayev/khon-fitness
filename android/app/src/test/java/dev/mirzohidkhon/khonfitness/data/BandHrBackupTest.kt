@@ -27,7 +27,7 @@ class BandHrBackupTest {
     private val dao = db.dao()
     private val repo = KhonRepository(dao, clocks = FakeClocks(at(19, 0)), zone = { TEST_ZONE })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val writer = BandHrWriter(dao, scope) { repo.generation }
+    private val writer = BandHrWriter(dao, scope)
     private val t = at(18, 0)
 
     @After fun close() { scope.cancel(); db.close() }

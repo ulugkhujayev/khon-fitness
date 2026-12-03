@@ -115,7 +115,8 @@ data class HrSheet(
 )
 
 fun hrSheet(
-    s: Session, row: SessionHr?, rounds: List<IntervalLog>, zone: ZoneId, failed: Boolean, appLabel: (String) -> String,
+    s: Session, row: SessionHr?, rounds: List<IntervalLog>, zone: ZoneId, failed: Boolean, bandFailed: Boolean = false,
+    appLabel: (String) -> String,
 ): HrSheet {
     val facts = hrFacts(s, row, zone)
     val bounds = confirmableBounds(s, zone)
@@ -124,6 +125,10 @@ fun hrSheet(
         reread = facts != HrFacts.NoRange,
         remove = row != null && row.state != HrState.OFF,
         useRange = bounds,
-        line = if (failed) "Health Connect did not answer" else null,
+        line = when {
+            bandFailed -> "Khon could not read its stored band heart rate"
+            failed -> "Health Connect did not answer"
+            else -> null
+        },
     )
 }

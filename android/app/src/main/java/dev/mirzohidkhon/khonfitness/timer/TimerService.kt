@@ -546,6 +546,19 @@ class TimerService : Service() {
         /** Stops the live timer without writing its result ([halt]); its snapshot stays. */
         suspend fun halt() = withContext(Dispatchers.Main.immediate) { live?.halt() ?: run { state.value = null } }
 
+        /**
+         * [halt] when the live run is [sessionId]'s; true when it stopped one. Another session's delete does not wait for
+         * the main thread.
+         */
+        suspend fun haltFor(sessionId: String): Boolean {
+            if (state.value?.sessionId != sessionId) return false
+            return withContext(Dispatchers.Main.immediate) {
+                if (state.value?.sessionId != sessionId) return@withContext false
+                live?.halt() ?: run { state.value = null }
+                true
+            }
+        }
+
         fun start(context: Context, sessionId: String, title: String, warmup: Int, work: Int, rest: Int, rounds: Int, speed: Double = 1.0) {
             val i = Intent(context, TimerService::class.java).setAction(ACTION_START)
                 .putExtra("sessionId", sessionId).putExtra("title", title).putExtra("warmup", warmup).putExtra("work", work).putExtra("rest", rest).putExtra("rounds", rounds).putExtra("speed", speed)
@@ -639,6 +652,8 @@ class ServiceTimerControl(private val context: Context) : TimerControl {
     override fun clear() = TimerSnapshots.clearAll(context)
     override fun resume() = TimerService.restore(context)
     override fun resultPending(): Boolean = TimerService.wall.let { TimerSnapshots.resultPending(context, it.wallMs(), it.elapsedMs()) }
+    override suspend fun haltFor(sessionId: String): Boolean = TimerService.haltFor(sessionId)
+    override fun clearFor(sessionId: String) = TimerSnapshots.clear(context, sessionId)
 }
 
 /**

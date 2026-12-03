@@ -418,6 +418,21 @@ class HeartDataScreenTest {
 
     private val failure = "Health Connect did not answer"
 
+    @Test fun `C32 a failed band read says Khon could not read its stored band heart rate, a Health Connect failure keeps its line`() {
+        val push = gym("g", "Push", yesterday)
+        io { dao.upsert(push); dao.upsertSessionHr(filled(push)) }
+        screen()
+        openSheet("Push")
+        fake.answer = { throw dev.mirzohidkhon.khonfitness.data.BandReadFailed(IllegalStateException("band query")) }
+        click("Read again")
+        shows("Khon could not read its stored band heart rate")
+        assertTrue(texts(failure).isEmpty())
+        fake.answer = { throw IllegalStateException("no provider") }
+        click("Read again")
+        shows(failure)
+        gone("Khon could not read its stored band heart rate")
+    }
+
     @Test fun `a late failure after Remove shows nothing`() {
         lateFailure { click("Remove"); shows("Remove heart rate?"); click("Remove"); shows("Removed") }
         readDone()

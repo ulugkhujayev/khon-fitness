@@ -4,6 +4,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,8 +14,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** What [HeartFill.rereadHeartRate] did. [DROPPED]: the read ended, but its session, range, row, or data changed meanwhile. */
-enum class HrReread { FILLED, WAITING, NONE, FAILED, NO_RANGE, DROPPED }
+/**
+ * What [HeartFill.rereadHeartRate] did. [DROPPED]: the read ended, but its session, range, row, or data changed
+ * meanwhile. [BAND_FAILED]: the stored band values could not be read ([BandReadFailed]); [FAILED]: any other failed read.
+ */
+enum class HrReread { FILLED, WAITING, NONE, FAILED, BAND_FAILED, NO_RANGE, DROPPED }
 
 const val FOREGROUND_GAP_MS = 10 * 60_000L
 
@@ -31,13 +36,20 @@ class HeartFill(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val requests = Channel<Unit>(Channel.CONFLATED)
-    private val runner by lazy {
-        scope.launch {
+    private var runner: Job? = null
+
+    /**
+     * The runner while the scope is active; a new one when the last one ended. A pass that throws, a cancellation from
+     * inside it included, ends only that pass; the cancellation of the runner's own job ends the runner.
+     */
+    private fun ensureRunner() = synchronized(requests) {
+        if (runner?.isActive == true || !scope.isActive) return@synchronized
+        runner = scope.launch {
             for (r in requests) {
                 try {
                     pass()
                 } catch (e: CancellationException) {
-                    throw e
+                    if (!isActive) throw e
                 } catch (e: Exception) {
                     Unit
                 }
@@ -62,7 +74,7 @@ class HeartFill(
     /** Asks for a pass and returns at once. */
     fun fillHeartRate() {
         askedCount.update { it + 1 }
-        runner
+        ensureRunner()
         requests.trySend(Unit)
     }
 
@@ -137,6 +149,8 @@ class HeartFill(
             source.records(range)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: BandReadFailed) {
+            return@withLock HrReread.BAND_FAILED
         } catch (e: Exception) {
             return@withLock HrReread.FAILED
         }

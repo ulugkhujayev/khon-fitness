@@ -114,7 +114,7 @@ class MigrationSixTest {
         assertEquals(rounds, dao.intervalLogsOnce().sortedBy { it.id })
         assertEquals(hr.sortedBy { it.sessionId }, dao.sessionHrOnce().sortedBy { it.sessionId })
         assertEquals(emptyList<BandHr>(), dao.bandHrOnce())
-        dao.insertBandHrIfSession("filled", t, 140)
+        dao.recordBandHr("filled", t, 140)
         assertEquals(listOf(BandHr("filled", t, 140)), dao.bandHrOnce())
     }
 

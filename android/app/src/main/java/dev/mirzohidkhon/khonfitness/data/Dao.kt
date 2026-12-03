@@ -470,23 +470,16 @@ interface KhonDao {
     }
 
     // the band's live heart rate values
+    /** One band value, written only while its session exists, finished or not; a time the session already has is ignored. */
     @Query(
         "INSERT OR IGNORE INTO band_hr (sessionId, timeMs, bpm) SELECT :sessionId, :timeMs, :bpm " +
             "WHERE EXISTS (SELECT 1 FROM sessions WHERE id = :sessionId)"
     )
-    suspend fun insertBandHrIfSession(sessionId: String, timeMs: Long, bpm: Int)
+    suspend fun recordBandHr(sessionId: String, timeMs: Long, bpm: Int)
     @Query("SELECT * FROM band_hr WHERE timeMs >= :fromMs AND timeMs < :toMs ORDER BY timeMs, sessionId") suspend fun bandHrIn(fromMs: Long, toMs: Long): List<BandHr>
     @Query("SELECT * FROM band_hr ORDER BY sessionId, timeMs") suspend fun bandHrOnce(): List<BandHr>
     @Query("DELETE FROM band_hr WHERE sessionId = :sessionId") suspend fun deleteBandHr(sessionId: String)
     @Query("DELETE FROM band_hr") suspend fun clearBandHr()
-
-    /**
-     * One band value, written only when [current] holds (the repository generation is the one taken when the value
-     * arrived) and the session exists, finished or not; a value at a time the session already has is ignored.
-     */
-    @Transaction suspend fun recordBandHr(sessionId: String, timeMs: Long, bpm: Int, current: () -> Boolean) {
-        if (current()) insertBandHrIfSession(sessionId, timeMs, bpm)
-    }
 
     // bodyweight
     @Query("SELECT * FROM bodyweights ORDER BY date") fun bodyweights(): Flow<List<Bodyweight>>

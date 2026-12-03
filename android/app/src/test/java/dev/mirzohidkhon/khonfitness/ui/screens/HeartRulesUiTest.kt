@@ -205,6 +205,7 @@ class HeartRulesUiTest {
         for (state in listOf(HrState.FILLED, HrState.WAITING, HrState.NONE, HrState.OFF)) {
             assertNull(state, hrSheet(s, row(s, state), emptyList(), zone, failed = false) { it }.line)
             assertEquals("Health Connect did not answer", hrSheet(s, row(s, state), emptyList(), zone, failed = true) { it }.line)
+            assertEquals("Khon could not read its stored band heart rate", hrSheet(s, row(s, state), emptyList(), zone, failed = false, bandFailed = true) { it }.line)
         }
         assertNull(sheet(s, null).line)
     }

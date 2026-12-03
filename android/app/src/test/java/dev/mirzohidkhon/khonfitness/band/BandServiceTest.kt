@@ -484,4 +484,38 @@ class BandServiceTest {
         awaitCalls(4)
         assertEquals(listOf(BandHr("a", t, 140), BandHr("a", t + 2_000, 141), BandHr("a", t + 3_000, 142)), stored())
     }
+
+    @Test fun `C29 deleting the live run's session halts it, and a Merge copy gets no value from the old link`() {
+        counted()
+        beginLoggedIn(work = 600)
+        val first = sock()
+        at(10.0); traced(139)
+        assertEquals(listOf(139), stored().map { it.bpm })
+        runBlocking {
+            val file = app.repo.exportJson()
+            app.repo.deleteSession("a")
+            assertEquals(null, TimerService.state.value)
+            assertEquals(LiveHeart.Off, TimerService.heart.value)
+            app.repo.importJson(file, replace = false)
+            assertFalse(dao.session("a")!!.finished)
+        }
+        waitFor("the old socket closes") { first.closed }
+        clock.pass(1_000)
+        first.push(band().stats(187))
+        idleReal(300)
+        assertEquals(emptyList<BandHr>(), stored())
+        assertEquals(1, calls.get())
+        assertEquals(1, connector.calls.get())
+        assertFalse(TimerSnapshots.exists(app))
+    }
+
+    @Test fun `C29 deleting another session keeps the live run and its link`() {
+        counted()
+        beginLoggedIn(work = 600)
+        runBlocking { app.repo.deleteSession("b") }
+        assertEquals("a", TimerService.state.value!!.sessionId)
+        at(10.0); traced(140)
+        awaitCalls(1)
+        assertEquals(listOf(BandHr("a", clock.wall, 140)), stored())
+    }
 }

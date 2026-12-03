@@ -35,10 +35,11 @@ class KhonApp : Application() {
     val maxHeartRate: MaxHeartRate by lazy { MaxHeartRate(settings) }
     val targets: Targets by lazy { Targets(settings) }
     val repo: KhonRepository by lazy {
-        KhonRepository(db.dao(), WindowSince(settings), SessionOrigins(settings), requestFill = { heartFill.fillHeartRate() }, timer = ServiceTimerControl(this))
+        KhonRepository(db.dao(), WindowSince(settings), SessionOrigins(settings), requestFill = { heartFill.fillHeartRate() }, timer = ServiceTimerControl(this),
+            drainBand = { bandHrWriter.drained() })
     }
     /** The one writer of the band's live values in the process. */
-    val bandHrWriter: BandHrWriter by lazy { BandHrWriter(db.dao(), scope) { repo.generation } }
+    val bandHrWriter: BandHrWriter by lazy { BandHrWriter(db.dao(), scope) }
     val heartFill: HeartFill by lazy { repo.heartFill(CombinedHeartSource(HealthHeartSource(this), BandHeartSource(db.dao(), bandHrWriter)), scope) }
     val nightStore: NightStore by lazy { NightStore(HealthSleepSource(this), scope) }
 

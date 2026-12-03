@@ -20,6 +20,9 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -518,4 +521,195 @@ class BandServiceTest {
         awaitCalls(1)
         assertEquals(listOf(BandHr("a", clock.wall, 140)), stored())
     }
+
+    /**
+     * Delete, Replace or reset held at its band drain while the app asks for the halted run again ([request]: the
+     * restore of a new activity, or a Start of the same session from its screen). Nothing starts until the committed
+     * cleanup, and the restored session gets no value of the old run.
+     */
+    private fun checkRequestDuringRemoval(operation: String, request: String) {
+        counted()
+        beginLoggedIn(work = 600)
+        val file = runBlocking { app.repo.exportJson() }
+        val gate = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Unit>()
+        app.bandHrWriter.beforeWrite = { reached.complete(Unit); gate.await() }
+        sample(140)
+        runBlocking { withTimeout(2_000) { reached.await() } }
+        val change = app.scope.async {
+            when (operation) {
+                "delete" -> app.repo.deleteSession("a")
+                "replace" -> app.repo.importJson(file, replace = true)
+                else -> app.repo.resetToSeed()
+            }
+        }
+        try {
+            awaitMain("the old service halts") { TimerService.state.value == null }
+            controller!!.destroy()
+            controller = null
+            val os = shadowOf(app)
+            generateSequence { os.nextStartedService }.toList()
+            if (request == "restore") {
+                TimerService.restore(app)
+                generateSequence { os.nextStartedService }
+                    .filter { it.action == TimerService.ACTION_RESTORE }
+                    .forEach { service().onStartCommand(it, 0, 1) }
+            } else send(TimerService.ACTION_START, "a", work = 600)
+            idleReal(1_000)
+            assertEquals("$request during $operation starts no run", null, TimerService.state.value)
+            assertEquals(1, connector.sockets.size)
+        } finally {
+            gate.complete(Unit)
+        }
+        awaitMain("the repository operation completes") { change.isCompleted }
+        runBlocking {
+            change.await()
+            if (operation != "replace") app.repo.importJson(file, replace = false)
+            assertFalse(dao.session("a")!!.finished)
+            assertTrue(dao.bandHrOnce().isEmpty())
+        }
+        assertFalse(TimerSnapshots.exists(app))
+        clock.pass(1_000)
+        connector.sockets.filterIsInstance<FakeBandSocket>().filter { it.band.loggedIn && !it.closed }
+            .forEach { it.push(it.band.stats(187)) }
+        idleReal(300)
+        assertEquals(emptyList<Int>(), stored().filter { it.sessionId == "a" }.map { it.bpm })
+    }
+
+    @Test fun `C33 a restore during a held delete starts nothing and the old run writes nothing after it`() = checkRequestDuringRemoval("delete", "restore")
+    @Test fun `C33 a restore during a held Replace starts nothing and the old run writes nothing after it`() = checkRequestDuringRemoval("replace", "restore")
+    @Test fun `C33 a restore during a held reset starts nothing and the old run writes nothing after it`() = checkRequestDuringRemoval("reset", "restore")
+    @Test fun `C33 a Start of the session during a held delete starts nothing`() = checkRequestDuringRemoval("delete", "start")
+    @Test fun `C33 a Start of the session during a held Replace starts nothing`() = checkRequestDuringRemoval("replace", "start")
+
+    @Test fun `C33 a restore refused during a held delete leaves the run to its rollback, which resumes it`() {
+        counted()
+        beginLoggedIn(work = 600)
+        val runId = TimerService.state.value!!.runId
+        val gate = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Unit>()
+        app.bandHrWriter.beforeWrite = { reached.complete(Unit); gate.await() }
+        sample(140)
+        runBlocking { withTimeout(2_000) { reached.await() } }
+        app.db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER c33 BEFORE DELETE ON sessions WHEN OLD.id = 'a' BEGIN SELECT RAISE(ABORT, 'c33 rollback'); END")
+        val change = app.scope.async { runCatching { app.repo.deleteSession("a") } }
+        val os = shadowOf(app)
+        try {
+            awaitMain("the old service halts") { TimerService.state.value == null }
+            controller!!.destroy()
+            controller = null
+            os.clearStartedServices()
+            TimerService.restore(app)
+            generateSequence { os.nextStartedService }.filter { it.action == TimerService.ACTION_RESTORE }
+                .forEach { service().onStartCommand(it, 0, 1) }
+            idleReal(500)
+            assertEquals(null, TimerService.state.value)
+            assertTrue(TimerSnapshots.exists(app))
+            controller?.destroy()
+            controller = null
+        } finally {
+            gate.complete(Unit)
+        }
+        awaitMain("the delete fails") { change.isCompleted }
+        assertTrue(runBlocking { change.await() }.isFailure)
+        generateSequence { os.nextStartedService }.firstOrNull { it.action == TimerService.ACTION_RESTORE }
+            ?.let { service().onStartCommand(it, 0, 1) }
+        awaitMain("the run comes back") { TimerService.state.value?.runId == runId }
+        awaitMain("the link logs in again") { connector.sockets.size == 2 && band(1).loggedIn }
+        clock.pass(1_000)
+        sock(1).push(band(1).stats(141))
+        awaitCalls(2)
+        assertEquals(listOf(140, 141), stored().map { it.bpm })
+    }
+
+    @Test fun `C35 a delete caller cancelled after the commit still revokes the run, and a Merge copy gets no value`() {
+        counted()
+        beginLoggedIn(work = 600)
+        val old = TimerService.state.value!!.runId
+        val file = runBlocking { app.repo.exportJson() }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val busy = app.scope.async {
+            app.settings.updateData { current -> entered.complete(Unit); release.await(); current }
+        }
+        runBlocking { withTimeout(5_000) { entered.await() } }
+        val os = shadowOf(app)
+        os.clearStartedServices()
+        val deleting = app.scope.launch { app.repo.deleteSession("a") }
+        try {
+            awaitMain("the Room row disappears while settings are held") { runBlocking { dao.session("a") } == null }
+            deleting.cancel()
+        } finally {
+            release.complete(Unit)
+        }
+        awaitMain("the delete caller finishes") { deleting.isCompleted }
+        runBlocking { busy.await() }
+        assertTrue("no resume after a committed delete", generateSequence { os.nextStartedService }.none { it.action == TimerService.ACTION_RESTORE })
+        assertFalse(TimerSnapshots.exists(app))
+        controller!!.destroy()
+        controller = null
+        runBlocking { app.repo.importJson(file, replace = false) }
+        TimerService.restore(app)
+        generateSequence { os.nextStartedService }.firstOrNull { it.action == TimerService.ACTION_RESTORE }
+            ?.let { service().onStartCommand(it, 0, 1) }
+        idleReal(1_000)
+        assertEquals(null, TimerService.state.value)
+        assertEquals(1, connector.sockets.size)
+        assertEquals(emptyList<Int>(), stored().filter { it.sessionId == "a" }.map { it.bpm })
+        send(TimerService.ACTION_START, "a", work = 600)
+        assertEquals("the block is released: a new run of the Merge copy starts", "a", TimerService.state.value?.sessionId)
+        assertNotEquals(old, TimerService.state.value?.runId)
+    }
+
+    /** A Merge finished the live run's session; then [operation] fails inside its transaction. */
+    private fun checkRollbackAfterFinishedMerge(operation: String) {
+        counted()
+        beginLoggedIn(work = 600)
+        val runId = TimerService.state.value!!.runId
+        val file = runBlocking {
+            val original = app.repo.exportJson()
+            val copy = Json.decodeFromString(dev.mirzohidkhon.khonfitness.data.Backup.serializer(), original)
+            val finished = copy.copy(sessions = copy.sessions.map { if (it.id == "a") it.copy(finishedAt = it.startedAt + 1_000) else it })
+            app.repo.importJson(Json.encodeToString(finished), replace = false)
+            assertTrue(dao.session("a")!!.finished)
+            original
+        }
+        assertEquals(runId, TimerService.state.value?.runId)
+        sample(139)
+        awaitCalls(1)
+        app.db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER c36 BEFORE DELETE ON sessions WHEN OLD.id = 'a' BEGIN SELECT RAISE(ABORT, 'c36 rollback'); END")
+        val os = shadowOf(app)
+        os.clearStartedServices()
+        val change = app.scope.async {
+            runCatching {
+                when (operation) {
+                    "delete" -> app.repo.deleteSession("a")
+                    "replace" -> app.repo.importJson(file, replace = true)
+                    else -> app.repo.resetToSeed()
+                }
+            }
+        }
+        awaitMain("the failure reaches the caller") { change.isCompleted }
+        val failure = runBlocking { change.await().exceptionOrNull() }
+        assertTrue(generateSequence(failure) { it.cause }.any { it.message?.contains("c36 rollback") == true })
+        assertTrue(runBlocking { dao.session("a")!!.finished })
+        controller!!.destroy()
+        controller = null
+        val resume = generateSequence { os.nextStartedService }.firstOrNull { it.action == TimerService.ACTION_RESTORE }
+        assertTrue("the rollback asks for the halted run", resume != null)
+        service().onStartCommand(resume, 0, 1)
+        awaitMain("the exact run comes back") { TimerService.state.value?.runId == runId }
+        awaitMain("the link logs in again") { connector.sockets.size == 2 && band(1).loggedIn }
+        assertTrue(TimerSnapshots.exists(app))
+        clock.pass(1_000)
+        sock(1).push(band(1).stats(189))
+        awaitCalls(2)
+        assertEquals(listOf(139, 189), stored().filter { it.sessionId == "a" }.map { it.bpm })
+    }
+
+    @Test fun `C36 a failed delete after a Merge finished the session resumes the exact run`() = checkRollbackAfterFinishedMerge("delete")
+    @Test fun `C36 a failed Replace after a Merge finished the session resumes the exact run`() = checkRollbackAfterFinishedMerge("replace")
+    @Test fun `C36 a failed reset after a Merge finished the session resumes the exact run`() = checkRollbackAfterFinishedMerge("reset")
 }

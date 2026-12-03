@@ -4,8 +4,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 
 /** The origin of the band's stored values in a heart rate read. */
 const val BAND_ORIGIN = "dev.mirzohidkhon.khonfitness.band"
@@ -32,20 +34,22 @@ class BandHrWriter(private val dao: KhonDao, scope: CoroutineScope) : BandHrSink
     /** Runs before each value's write; a test holds the consumer here. */
     internal var beforeWrite: suspend () -> Unit = {}
 
-    init {
-        scope.launch {
-            for (item in queue) when (item) {
-                is Mark -> item.done.complete(Unit)
-                is Value -> try {
-                    beforeWrite()
-                    dao.recordBandHr(item.sessionId, item.timeMs, item.bpm)
-                } catch (e: CancellationException) {
-                    if (!isActive) throw e
-                } catch (e: Exception) {
-                    Unit
-                }
+    private val worker: Job = scope.launch {
+        for (item in queue) when (item) {
+            is Mark -> item.done.complete(Unit)
+            is Value -> try {
+                beforeWrite()
+                dao.recordBandHr(item.sessionId, item.timeMs, item.bpm)
+            } catch (e: CancellationException) {
+                if (!isActive) throw e
+            } catch (e: Exception) {
+                Unit
             }
-        }.invokeOnCompletion { release() }
+        }
+    }
+
+    init {
+        worker.invokeOnCompletion { release() }
     }
 
     /** The consumer ended: no item is taken any more, and every waiting [drained] returns. */
@@ -61,10 +65,17 @@ class BandHrWriter(private val dao: KhonDao, scope: CoroutineScope) : BandHrSink
         runCatching { queue.trySend(Value(sessionId, timeMs, bpm)) }
     }
 
-    /** Returns when every value recorded before the call is written or dropped, or at once when the consumer ended. */
+    /**
+     * Returns when every value recorded before the call is written or dropped, or when the consumer ends, whichever
+     * comes first: a mark the consumer took but never completed does not hold it.
+     */
     suspend fun drained() {
         val mark = Mark(CompletableDeferred())
-        if (queue.trySend(mark).isSuccess) mark.done.await()
+        if (queue.trySend(mark).isFailure) return
+        select<Unit> {
+            mark.done.onAwait {}
+            worker.onJoin {}
+        }
     }
 }
 

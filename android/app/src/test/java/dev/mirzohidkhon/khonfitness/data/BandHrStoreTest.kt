@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -40,11 +43,12 @@ class BandHrStoreTest {
     /** A live timer run of [live]; each call is an event. */
     private val timer = object : TimerControl {
         @Volatile var live: String? = null
-        override suspend fun halt() { events += "halt"; live = null }
-        override suspend fun haltFor(sessionId: String): Boolean = (live == sessionId).also { if (it) { events += "halt $sessionId"; live = null } }
+        override suspend fun halt(): HaltedRun? { events += "halt"; return live?.let { HaltedRun(it, "run") }.also { live = null } }
+        override suspend fun haltFor(sessionId: String): HaltedRun? =
+            if (live != sessionId) null else { events += "halt $sessionId"; live = null; HaltedRun(sessionId, "run") }
         override fun clear() { events += "clear" }
-        override fun clearFor(sessionId: String) { events += "clear $sessionId" }
-        override fun resume() { events += "resume" }
+        override fun clearFor(sessionId: String, halted: HaltedRun?) { events += "clear $sessionId" }
+        override fun resume(halted: HaltedRun?) { events += "resume" }
         override fun resultPending(): Boolean = false
     }
 
@@ -336,5 +340,33 @@ class BandHrStoreTest {
         restarted.record("a", t, 199)
         withTimeout(10_000) { restarted.drained() }
         assertEquals(listOf(BandHr("a", t, 140), BandHr("a", t + 5_000, 141)), rows())
+    }
+
+    /** Runs each dispatched task only when the test asks, on the test thread. */
+    private class Controlled : CoroutineDispatcher() {
+        private val tasks = ArrayDeque<Runnable>()
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { synchronized(tasks) { tasks.addLast(block) } }
+        fun runAll() { while (true) { (synchronized(tasks) { tasks.removeFirstOrNull() } ?: return).run() } }
+    }
+
+    @Test fun `C37 drained returns when the worker ends after it took the mark but before it ran`() {
+        val controlled = Controlled()
+        val parent = SupervisorJob()
+        val held = BandHrWriter(dao, CoroutineScope(parent + controlled))
+        controlled.runAll()
+        val idle = CoroutineScope(controlled).launch(start = CoroutineStart.UNDISPATCHED) { held.drained() }
+        controlled.runAll()
+        assertTrue("an idle writer reaches the mark", idle.isCompleted)
+
+        val drain = CoroutineScope(controlled).launch(start = CoroutineStart.UNDISPATCHED) { held.drained() }
+        assertTrue(!drain.isCompleted)
+        parent.children.single().cancel()
+        controlled.runAll()
+        assertTrue(parent.isActive)
+        assertTrue("the drain returns when the worker ends", drain.isCompleted)
+        val later = CoroutineScope(controlled).launch(start = CoroutineStart.UNDISPATCHED) { held.drained() }
+        controlled.runAll()
+        assertTrue(later.isCompleted)
+        parent.cancel()
     }
 }

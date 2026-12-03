@@ -89,6 +89,8 @@ fun sameRun(a: TimerState?, b: TimerState?): Boolean =
 object TimerSnapshots {
     private const val KEY = "snapshot"
     private const val PENDING = "pending"
+    private const val REVOKED = "revoked"
+    private const val REVOKED_KEPT = 64
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
     private fun prefs(context: Context) = context.getSharedPreferences("timer_snapshot", Context.MODE_PRIVATE)
@@ -101,7 +103,7 @@ object TimerSnapshots {
     fun save(context: Context, s: TimerState, now: Long = System.currentTimeMillis(), elapsed: Long = SystemClock.elapsedRealtime()) = synchronized(lock) {
         val p = prefs(context)
         if (s.done && !s.stretch) endLocked(p, s, durable = false)
-        else {
+        else if (s.runId !in revokedLocked(p)) {
             val at = s.instant ?: elapsed
             p.edit { putString(KEY, TimerSnapshot(s, now - (elapsed - at).coerceAtLeast(0L), at).encode()) }
         }
@@ -116,7 +118,7 @@ object TimerSnapshots {
     fun stage(context: Context, s: TimerState): Boolean = synchronized(lock) { endLocked(prefs(context), s, durable = true) }
 
     private fun endLocked(p: SharedPreferences, s: TimerState, durable: Boolean): Boolean {
-        val entry = PendingRun.of(s)
+        val entry = PendingRun.of(s)?.takeUnless { it.runId in revokedLocked(p) }
         val live = sameRun(decodeLive(p)?.state, s)
         if (entry == null && !live) return true
         return p.edit().apply {
@@ -159,11 +161,31 @@ object TimerSnapshots {
         }
     }
 
-    /** Clears the live slot only while it holds [sessionId]'s timer. */
-    fun clear(context: Context, sessionId: String) = synchronized(lock) {
+    /**
+     * The session [sessionId] is deleted: its live slot and its pending results go, on disk before it returns, and
+     * their runs and [runId] are revoked, so no later save, stage or commit of them lands. Other sessions' runs stay.
+     */
+    fun clear(context: Context, sessionId: String, runId: String? = null) = synchronized(lock) {
         val p = prefs(context)
-        if (decodeLive(p)?.state?.sessionId == sessionId) p.edit { remove(KEY) }
+        val live = decodeLive(p)?.state?.takeIf { it.sessionId == sessionId }
+        val all = pendingLocked(p)
+        val (gone, kept) = all.partition { it.sessionId == sessionId }
+        revokeLocked(p, listOfNotNull(runId, live?.runId) + gone.map { it.runId }) {
+            if (live != null) remove(KEY)
+            if (gone.isNotEmpty()) { if (kept.isEmpty()) remove(PENDING) else putString(PENDING, json.encodeToString(kept)) }
+        }
     }
+
+    /** Whether run [runId] was revoked by a delete, a Replace import or a reset: none of its results may commit. */
+    fun revoked(context: Context, runId: String): Boolean = synchronized(lock) { runId in revokedLocked(prefs(context)) }
+
+    private fun revokeLocked(p: SharedPreferences, runIds: List<String>, edit: SharedPreferences.Editor.() -> Unit) {
+        val all = (revokedLocked(p) + runIds).distinct().takeLast(REVOKED_KEPT)
+        p.edit(commit = true) { edit(); putString(REVOKED, json.encodeToString(all)) }
+    }
+
+    private fun revokedLocked(p: SharedPreferences): List<String> =
+        p.getString(REVOKED, null)?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
 
     /** Clears the live slot only while it is still [run]'s: the same session, [TimerState.runId] and run number. */
     fun clearRun(context: Context, run: TimerState) = synchronized(lock) {
@@ -183,8 +205,13 @@ object TimerSnapshots {
         if (kept.size != all.size) p.edit { if (kept.isEmpty()) remove(PENDING) else putString(PENDING, json.encodeToString(kept)) }
     }
 
-    /** Removes the live slot and every pending result, whatever run they hold, on disk before it returns. */
-    fun clearAll(context: Context) { synchronized(lock) { prefs(context).edit(commit = true) { remove(KEY); remove(PENDING) } } }
+    /** Removes the live slot and every pending result, whatever run they hold, on disk before it returns; their runs are revoked. */
+    fun clearAll(context: Context) {
+        synchronized(lock) {
+            val p = prefs(context)
+            revokeLocked(p, listOfNotNull(decodeLive(p)?.state?.runId) + pendingLocked(p).map { it.runId }) { remove(KEY); remove(PENDING) }
+        }
+    }
 
     private fun decodeLive(p: SharedPreferences): TimerSnapshot? = TimerSnapshot.decode(p.getString(KEY, null))
 

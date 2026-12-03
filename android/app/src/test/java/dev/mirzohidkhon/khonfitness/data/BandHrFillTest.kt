@@ -134,6 +134,21 @@ class BandHrFillTest {
         assertEquals(filled, row("c"))
     }
 
+    @Test fun `a failed Health Connect reread never replaces a filled row, also when the band alone is complete`() = runBlocking {
+        run("c")
+        band("c", to = t + 3 * MIN, stepMs = 18_000) { 120 }
+        band("c", from = t + 32 * MIN, to = t + 35 * MIN, stepMs = 18_000) { 120 }
+        heart.answer = { listOf(HeartRecord(mi, (0 until 35).map { HeartPoint(t + it * MIN, roundBpm(t + it * MIN)) })) }
+        assertEquals(HrReread.FILLED, fill.rereadHeartRate("c"))
+        val filled = row("c")!!
+        assertEquals(mi, filled.origin)
+        val rounds = (0 until 4).map { roundAverage(HrFacts.Filled(filled), round("c", it)) }
+        assertEquals(listOf(160, 161, 162, 163), rounds)
+        heart.answer = noPermission
+        assertEquals(HrReread.FAILED, fill.rereadHeartRate("c"))
+        assertEquals(filled, row("c"))
+    }
+
     @Test fun `a failed Health Connect pass with a short band start leaves the waiting row for the next pass`() = runBlocking {
         run("c"); band("c", to = t + 2 * MIN, stepMs = 2_400)
         heart.answer = { emptyList() }

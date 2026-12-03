@@ -27,7 +27,6 @@ import dev.mirzohidkhon.khonfitness.data.Session
 import dev.mirzohidkhon.khonfitness.data.TEST_ZONE
 import dev.mirzohidkhon.khonfitness.data.TimerCommit
 import dev.mirzohidkhon.khonfitness.data.TimerControl
-import dev.mirzohidkhon.khonfitness.data.HaltedRun
 import dev.mirzohidkhon.khonfitness.data.at
 import dev.mirzohidkhon.khonfitness.data.hrWindow
 import kotlinx.coroutines.CompletableDeferred
@@ -62,9 +61,9 @@ class TimerCommitTest {
     /** Records what Replace and reset ask of the timer; [clear] and [resume] act on the real snapshot store. */
     inner class FakeTimer : TimerControl {
         val calls = mutableListOf<String>()
-        override suspend fun halt(): HaltedRun? { calls += "halt"; return null }
+        override suspend fun halt() { calls += "halt" }
         override fun clear() { calls += "clear"; TimerSnapshots.clearAll(context) }
-        override fun resume(halted: HaltedRun?) { calls += "resume" }
+        override fun resume() { calls += "resume" }
         override fun resultPending() = TimerSnapshots.resultPending(context, clocks.wall, clocks.elapsed)
     }
 
@@ -74,7 +73,7 @@ class TimerCommitTest {
         db = Room.inMemoryDatabaseBuilder(context, KhonDatabase::class.java).allowMainThreadQueries().build()
         dao = db.dao()
         repo = newRepo()
-        context.getSharedPreferences("timer_snapshot", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        TimerSnapshots.clearAll(context)
         runBlocking {
             repo.seedIfEmpty()
             dao.insertSessionWithLogs(

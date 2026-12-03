@@ -8,8 +8,6 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
@@ -130,8 +128,8 @@ fun programLogs(sessionId: String, detail: ProgramDetail, previous: Map<String, 
 /**
  * The app's data. [since] and [origins] live in DataStore; without [origins] no session has an origin, so a swap never
  * updates the program. [clocks] give every clock fact; [requestFill] asks the heart rate fill to run and never waits.
- * [timer] is the running timer that a Replace import and a reset stop, and a delete of its session. [drainBand]
- * returns when every band value received so far is written or dropped ([BandHrWriter.drained]).
+ * [timer] is the running timer that a Replace import and a reset stop. [drainBand] returns when every band value
+ * received so far is written or dropped ([BandHrWriter.drained]).
  */
 class KhonRepository(
     private val dao: KhonDao,
@@ -155,15 +153,6 @@ class KhonRepository(
 
     /** Orders the end of a timer run ([endTimerRun]) against a Replace import and a reset, snapshot included. */
     private val timerLock = Mutex()
-
-    /**
-     * The sessions whose timer runs may not start or come back: set by a removal ([removing]) before it stops the run
-     * and released after its committed cleanup or before its rollback resumes the run. Null: every run may start.
-     */
-    @Volatile private var timerBlock: ((String) -> Boolean)? = null
-
-    /** Whether a timer run of [sessionId] may start or be restored now; the timer asks it on the main thread. */
-    fun admitsTimer(sessionId: String): Boolean = timerBlock?.invoke(sessionId) != true
 
     /** Runs after a timer commit read its generation and before it takes [timerLock]; a test holds a commit here. */
     internal var beforeTimerCommit: suspend () -> Unit = {}
@@ -360,7 +349,7 @@ class KhonRepository(
             val run = ended() ?: return@withLock TimerCommit.NOTHING
             val result = run.result
             val outcome = if (result == null) TimerCommit.NOTHING else try {
-                dao.commitTimerRun(result) { generationCounter.get() == began && run.valid() }
+                dao.commitTimerRun(result) { generationCounter.get() == began }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -391,55 +380,13 @@ class KhonRepository(
     fun heartFill(source: HeartSource, scope: CoroutineScope): HeartFill = HeartFill(dao, source, scope, { generation }, clocks, zone)
     fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
     val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
-    /**
-     * A session with its logs and band values, then its origin, under the origin lock ([removing] for that session).
-     */
-    suspend fun deleteSession(sessionId: String) = removing(sessionId) { commit ->
+    /** A session with its logs, then its origin, under the origin lock. */
+    suspend fun deleteSession(sessionId: String) {
         originLock.withLock {
-            commit { dao.deleteSessionWithLogs(sessionId) }
-            withContext(NonCancellable) { origins?.remove(sessionId) }
+            dao.deleteSessionWithLogs(sessionId)
+            origins?.remove(sessionId)
         }
     }
-
-    /**
-     * A write that deletes sessions: [sessionId]'s for a delete, every session for null (Replace import, reset). Under
-     * [timerLock]: the affected timer runs are blocked from start and restore, the live one stops (its band link sends
-     * nothing more), every band value received before is written, then [write] runs. [write] wraps its transaction in
-     * the commit function it gets, which runs it to its end whatever the caller's cancellation, so the outcome is
-     * known. After the commit the stopped run, the session's snapshot and its pending results go, non-cancellable, and
-     * the block is released. When [write] throws before the commit, the block is released and the stopped run comes
-     * back exactly as it stood.
-     */
-    private suspend fun <T> removing(sessionId: String?, write: suspend (commit: suspend (suspend () -> Unit) -> Unit) -> T): T =
-        timerLock.withLock {
-            timerBlock = if (sessionId == null) { _ -> true } else { id -> id == sessionId }
-            var halted: HaltedRun? = null
-            var committed = false
-            val result = try {
-                halted = if (sessionId == null) timer.halt() else timer.haltFor(sessionId)
-                drainBand()
-                write { tx -> withContext(NonCancellable) { tx(); committed = true } }
-            } catch (e: Throwable) {
-                withContext(NonCancellable) { if (committed) afterRemoval(sessionId, halted) else rollBack(halted) }
-                throw e
-            }
-            withContext(NonCancellable) { afterRemoval(sessionId, halted) }
-            result
-        }
-
-    private fun afterRemoval(sessionId: String?, halted: HaltedRun?) {
-        try {
-            if (sessionId == null) timer.clear() else timer.clearFor(sessionId, halted)
-        } finally {
-            timerBlock = null
-        }
-    }
-
-    private fun rollBack(halted: HaltedRun?) {
-        timerBlock = null
-        timer.resume(halted)
-    }
-
     /**
      * The swap from [log]'s row: every set at its block and slot, and, when [updateProgram], the program row at that
      * position while the session's origin still holds ([KhonDao.swapExercise]); then the origin takes the program's new
@@ -509,23 +456,40 @@ class KhonRepository(
      */
     suspend fun importJson(text: String, replace: Boolean) {
         val backup = Json { ignoreUnknownKeys = true }.decodeFromString<Backup>(text)
-        if (replace) removing(null) { commit -> importBackup(backup, true, commit) } else importBackup(backup, false) { it() }
+        if (replace) replacingTimer { importBackup(backup, true) } else importBackup(backup, false)
         since?.clear()
     }
 
-    private suspend fun importBackup(backup: Backup, replace: Boolean, commit: suspend (suspend () -> Unit) -> Unit) = originLock.withLock {
+    private suspend fun importBackup(backup: Backup, replace: Boolean) = originLock.withLock {
         origins?.clearAll()
-        commit { dao.importBackup(backup, replace, raiseGeneration) }
+        dao.importBackup(backup, replace, raiseGeneration)
+    }
+
+    /**
+     * A write that replaces every session ([importJson] with replace, [resetToSeed]): the timer stops first, then every
+     * band value received before is written, and the snapshot goes only after the write succeeded. A failed write
+     * keeps the old data, the written values and the snapshot, and the timer comes back from it.
+     */
+    private suspend fun replacingTimer(write: suspend () -> Unit) = timerLock.withLock {
+        timer.halt()
+        try {
+            drainBand()
+            write()
+        } catch (e: Throwable) {
+            timer.resume()
+            throw e
+        }
+        timer.clear()
     }
 
     suspend fun seedIfEmpty() = dao.seedIfEmpty()
     suspend fun seedStretchesIfEmpty() = dao.seedStretchesIfEmpty()
     /** Back to the built-in data: under the origin lock, every session origin goes first, then the tables. */
     suspend fun resetToSeed() {
-        removing(null) { commit ->
+        replacingTimer {
             originLock.withLock {
                 origins?.clearAll()
-                commit { dao.resetToSeed(raiseGeneration) }
+                dao.resetToSeed(raiseGeneration)
             }
         }
         since?.clear()

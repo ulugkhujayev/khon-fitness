@@ -40,15 +40,11 @@ class BandHrStoreTest {
     private val t = at(18, 0)
     private val events = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-    /** A live timer run of [live]; each call is an event. */
+    /** The timer as a Replace import and a reset see it; each call is an event. */
     private val timer = object : TimerControl {
-        @Volatile var live: String? = null
-        override suspend fun halt(): HaltedRun? { events += "halt"; return live?.let { HaltedRun(it, "run") }.also { live = null } }
-        override suspend fun haltFor(sessionId: String): HaltedRun? =
-            if (live != sessionId) null else { events += "halt $sessionId"; live = null; HaltedRun(sessionId, "run") }
+        override suspend fun halt() { events += "halt" }
         override fun clear() { events += "clear" }
-        override fun clearFor(sessionId: String, halted: HaltedRun?) { events += "clear $sessionId" }
-        override fun resume(halted: HaltedRun?) { events += "resume" }
+        override fun resume() { events += "resume" }
         override fun resultPending(): Boolean = false
     }
 
@@ -145,22 +141,18 @@ class BandHrStoreTest {
         assertEquals(emptyList<BandHr>(), rows())
     }
 
-    @Test fun `C11 a value queued before a delete is written first and deleted with the session`() = runBlocking {
+    @Test fun `C11 a value queued before a delete leaves no row in either order`() = runBlocking {
         run("a")
-        logInserts()
         writer.record("a", t, 140)
         drained()
         val hold = Hold()
         writer.record("a", t + 1, 141)
         hold.reached.await()
-        val delete = async(Dispatchers.Default) { repo.deleteSession("a") }
-        delay(300)
-        assertTrue(delete.isActive)
+        repo.deleteSession("a")
         hold.release()
-        delete.await()
         drained()
-        assertEquals(listOf(140, 141), inserted())
         assertEquals(emptyList<BandHr>(), rows())
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test fun `C12 a Replace import and a reset leave band_hr empty`() = runBlocking {
@@ -192,64 +184,31 @@ class BandHrStoreTest {
         assertEquals(before, rows())
     }
 
-    @Test fun `C18 Replace halts the run and writes the queued value before its clear, which takes it`() = runBlocking {
+    @Test fun `C18 Replace halts the run and writes the queued value before its clear, which takes it`() = checkQueuedBeforeClear("replace")
+    @Test fun `C18 a reset halts the run and writes the queued value before its clear, which takes it`() = checkQueuedBeforeClear("reset")
+
+    private fun checkQueuedBeforeClear(kind: String) = runBlocking {
         run("a")
         val file = repo.exportJson()
         run("b")
         logInserts()
-        timer.live = "a"
         val held = Hold()
         writer.record("a", t, 140)
         held.reached.await()
-        val replace = async(Dispatchers.Default) { repo.importJson(file, replace = true); events += "replaced" }
+        val clear = async(Dispatchers.Default) {
+            if (kind == "replace") repo.importJson(file, replace = true) else repo.resetToSeed()
+            events += "cleared"
+        }
         delay(300)
-        assertTrue(replace.isActive)
+        assertTrue(clear.isActive)
         assertEquals(listOf("halt"), events)
         assertEquals(listOf("a", "b"), dao.sessionsOnce().map { it.id }.sorted())
         held.release()
-        replace.await()
-        assertEquals(listOf("halt", "clear", "replaced"), events)
+        clear.await()
+        assertEquals(listOf("halt", "clear", "cleared"), events)
         assertEquals(listOf(140), inserted())
         assertEquals(emptyList<BandHr>(), rows())
-        assertEquals(listOf("a"), dao.sessionsOnce().map { it.id })
-    }
-
-    @Test fun `C29 a delete halts the session's live run and writes its queued values first, a Merge copy gets none`() = runBlocking {
-        run("a"); run("b")
-        val file = repo.exportJson()
-        timer.live = "a"
-        val held = Hold()
-        writer.record("a", t, 140)
-        held.reached.await()
-        val delete = async(Dispatchers.Default) { repo.deleteSession("a"); events += "deleted" }
-        delay(300)
-        assertTrue(delete.isActive)
-        assertEquals(listOf("halt a"), events)
-        held.release()
-        delete.await()
-        assertEquals(listOf("halt a", "clear a", "deleted"), events)
-        assertEquals(emptyList<BandHr>(), rows())
-        repo.importJson(file, replace = false)
-        assertTrue(dao.session("a")!!.finishedAt == null)
-        drained()
-        assertEquals(emptyList<BandHr>(), rows())
-
-        events.clear()
-        timer.live = "b"
-        repo.deleteSession("a")
-        assertEquals(listOf("clear a"), events)
-        assertEquals("b", timer.live)
-    }
-
-    @Test fun `C29 a failed delete brings the halted run back and keeps its values`() = runBlocking {
-        run("a")
-        timer.live = "a"
-        writer.record("a", t, 140)
-        failOn("sessions", "DELETE")
-        try { repo.deleteSession("a"); fail("the delete throws") } catch (e: Exception) { Unit }
-        assertEquals(listOf("halt a", "resume"), events)
-        assertEquals(listOf(BandHr("a", t, 140)), rows())
-        assertEquals(listOf("a"), dao.sessionsOnce().map { it.id })
+        assertEquals(if (kind == "replace") listOf("a") else emptyList(), dao.sessionsOnce().map { it.id })
     }
 
     @Test fun `C30 a failed Replace, reset or Merge loses no queued value`() = runBlocking {

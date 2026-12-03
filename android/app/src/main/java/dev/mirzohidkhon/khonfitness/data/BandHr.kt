@@ -21,8 +21,8 @@ fun interface BandHrSink {
  * The one writer of `band_hr` in the process. [record] queues the value; one consumer on [scope] writes the queue in
  * order ([KhonDao.recordBandHr]), so the first value received at a time is the one stored. A write that throws, a
  * cancellation of that write included, is dropped and the consumer goes on; only the cancellation of the consumer's
- * own job ends it. A repository delete or clear calls [drained] before its transaction, after the timer run it
- * removes has stopped its link.
+ * own job ends it. A Replace import and a reset call [drained] before their transaction, after the timer run has
+ * stopped its link.
  */
 class BandHrWriter(private val dao: KhonDao, scope: CoroutineScope) : BandHrSink {
     private sealed interface Item

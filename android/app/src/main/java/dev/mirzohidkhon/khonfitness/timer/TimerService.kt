@@ -62,7 +62,6 @@ import dev.mirzohidkhon.khonfitness.data.SystemClocks
 import dev.mirzohidkhon.khonfitness.data.KhonRepository
 import dev.mirzohidkhon.khonfitness.data.TimerCommit
 import dev.mirzohidkhon.khonfitness.data.TimerControl
-import dev.mirzohidkhon.khonfitness.data.HaltedRun
 import dev.mirzohidkhon.khonfitness.data.newId
 
 /** Foreground service that owns the countdown. UI observes [TimerService.state]. */
@@ -121,7 +120,6 @@ class TimerService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 if (continueExisting(intent.getStringExtra("sessionId") ?: "", stretch = false)) return START_STICKY
-                if (!admits(intent.getStringExtra("sessionId") ?: "")) return refused()
                 val phases = buildPhases(intent.getIntExtra("warmup", 0), intent.getIntExtra("work", 240), intent.getIntExtra("rest", 180), intent.getIntExtra("rounds", 4))
                 val s = TimerState(intent.getStringExtra("sessionId") ?: "", intent.getStringExtra("title") ?: "Timer", phases, remaining = phases.firstOrNull()?.seconds?.toDouble() ?: 0.0, speed = intent.getDoubleExtra("speed", 1.0), awaitingStart = true, startedAt = wall.wallMs(), runId = newId())
                 if (phases.isEmpty()) { stopSelf(); return START_NOT_STICKY }
@@ -133,7 +131,6 @@ class TimerService : Service() {
             }
             ACTION_START_STRETCH -> {
                 if (continueExisting(intent.getStringExtra("sessionId") ?: "", stretch = true)) return START_STICKY
-                if (!admits(intent.getStringExtra("sessionId") ?: "")) return refused()
                 val phases = Json.decodeFromString<List<Phase>>(intent.getStringExtra("steps") ?: "[]")
                 val s = TimerState(intent.getStringExtra("sessionId") ?: "", intent.getStringExtra("title") ?: "Stretching", phases, remaining = phases.firstOrNull()?.seconds?.toDouble() ?: 0.0, speed = intent.getDoubleExtra("speed", 1.0), stretch = true, startedAt = wall.wallMs(), runId = newId())
                 if (phases.isEmpty()) { stopSelf(); return START_NOT_STICKY }
@@ -176,7 +173,7 @@ class TimerService : Service() {
             }
             ACTION_STOP -> if (state.value == null) finish(early = true) else forLiveRun { finish(early = true) }
             // A null intent is the system restarting the sticky service after it killed the process.
-            ACTION_RESTORE, null -> restore(intent?.getStringExtra(EXTRA_RUN))
+            ACTION_RESTORE, null -> restore()
         }
         return if (state.value?.done == false || restoring?.isActive == true) START_STICKY else START_NOT_STICKY
     }
@@ -191,7 +188,6 @@ class TimerService : Service() {
         if (state.value != null) return false
         val now = wall.wallMs()
         val snap = TimerSnapshots.load(this)?.takeIf { it.state.stretch == stretch && same(it.state.sessionId) && !it.expired(now) } ?: return false
-        if (!admits(snap.state.sessionId)) return false
         restoring?.cancel()
         val s = snap.advancedAt(now, SystemClock.elapsedRealtime())
         finished.value = null
@@ -202,31 +198,20 @@ class TimerService : Service() {
         return true
     }
 
-    /** Whether a run of [sessionId] may start or come back now: no delete, Replace or reset holds it ([KhonRepository.admitsTimer]). */
-    private fun admits(sessionId: String): Boolean = (applicationContext as KhonApp).repo.admitsTimer(sessionId)
-
-    private fun refused(): Int {
-        if (state.value == null) stopSelf()
-        return if (state.value?.done == false) START_STICKY else START_NOT_STICKY
-    }
-
     /**
      * Brings back the live timer from its snapshot, advanced by the time the process was dead, then commits every
      * pending result once. A run that reached its end while the process was dead ends as a live run does ([endRun]),
-     * and that end commits them together with its own. A run that a delete, Replace or reset holds stays in its
-     * snapshot. The run [trusted] that a failed removal stopped comes back without the open-session check: a Merge
-     * meanwhile may have finished its session.
+     * and that end commits them together with its own.
      */
-    private fun restore(trusted: String? = null) {
-        if (state.value != null) return
-        if (restoring?.isActive == true) { if (trusted == null) return else restoring?.cancel() }
+    private fun restore() {
+        if (state.value != null || restoring?.isActive == true) return
         val app = applicationContext as KhonApp
         val snap = TimerSnapshots.load(this)
         if (snap == null) { drainPending(app); return stopIfIdle() }
         restoring = scope.launch {
-            val open = if (snap.state.runId == trusted) true else runCatching { withContext(Dispatchers.IO) { stillOpen(app.repo, snap.state) } }.getOrNull()
+            val open = runCatching { withContext(Dispatchers.IO) { stillOpen(app.repo, snap.state) } }.getOrNull()
             val s = when {
-                open == null || state.value != null || !admits(snap.state.sessionId) -> null
+                open == null || state.value != null -> null
                 !open || snap.expired(wall.wallMs()) -> { TimerSnapshots.clearRun(app, snap.state); null }
                 else -> snap.advancedAt(wall.wallMs(), SystemClock.elapsedRealtime())
             }
@@ -329,13 +314,8 @@ class TimerService : Service() {
         heartState.value = LiveHeart.Off
     }
 
-    /**
-     * Ends the live timer without its result, for a delete, a Replace import and a reset: the snapshot stays, saved as
-     * the run stands now. Returns the run it stopped.
-     */
-    private fun halt(): HaltedRun? {
-        val s = state.value
-        if (s != null && !s.done) TimerSnapshots.save(this, s, wall.wallMs())
+    /** Ends the live timer without its result, for a Replace import or a reset; the snapshot stays. */
+    private fun halt() {
         restoring?.cancel()
         beginning?.cancel()
         commands?.cancel()
@@ -349,7 +329,6 @@ class TimerService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-        return s?.let { HaltedRun(it.sessionId, it.runId) }
     }
 
     private fun runLoop() {
@@ -536,7 +515,6 @@ class TimerService : Service() {
         const val ACTION_START = "start"; const val ACTION_PAUSE = "pause"; const val ACTION_RESUME = "resume"; const val ACTION_STOP = "stop"
         const val ACTION_START_STRETCH = "start_stretch"; const val ACTION_SKIP = "skip"; const val ACTION_BACK = "back"
         const val ACTION_BEGIN = "begin"; const val ACTION_RESTORE = "restore"
-        private const val EXTRA_RUN = "runId"
         val state = MutableStateFlow<TimerState?>(null)
         val finished = MutableStateFlow<FinishedTimer?>(null)
         private val heartState = MutableStateFlow<LiveHeart>(LiveHeart.Off)
@@ -565,22 +543,8 @@ class TimerService : Service() {
         /** The wall clock of every clock fact the service takes; elapsed realtime comes from [SystemClock]. */
         @Volatile internal var wall: Clocks = SystemClocks
 
-        /** Stops the live timer without writing its result ([halt]); its snapshot stays. Returns the run it stopped. */
-        suspend fun halt(): HaltedRun? = withContext(Dispatchers.Main.immediate) { haltLive() }
-
-        private fun haltLive(): HaltedRun? =
-            live?.halt() ?: state.value?.let { HaltedRun(it.sessionId, it.runId) }.also { state.value = null }
-
-        /**
-         * [halt] when the live run is [sessionId]'s; the run it stopped. Another session's delete does not wait for the
-         * main thread: a run of [sessionId] that starts after it checked is refused by the repository's block.
-         */
-        suspend fun haltFor(sessionId: String): HaltedRun? {
-            if (state.value?.sessionId != sessionId) return null
-            return withContext(Dispatchers.Main.immediate) {
-                if (state.value?.sessionId != sessionId) null else haltLive()
-            }
-        }
+        /** Stops the live timer without writing its result ([halt]); its snapshot stays. */
+        suspend fun halt() = withContext(Dispatchers.Main.immediate) { live?.halt() ?: run { state.value = null } }
 
         fun start(context: Context, sessionId: String, title: String, warmup: Int, work: Int, rest: Int, rounds: Int, speed: Double = 1.0) {
             val i = Intent(context, TimerService::class.java).setAction(ACTION_START)
@@ -596,10 +560,6 @@ class TimerService : Service() {
         /** App start: if the system killed the process mid-workout, the service restores the timer. */
         fun restore(context: Context) {
             if (state.value == null && TimerSnapshots.exists(context)) runCatching { context.startService(Intent(context, TimerService::class.java).setAction(ACTION_RESTORE)) }
-        }
-        /** After a failed removal: brings back run [runId] from its snapshot, also when its session is finished now. */
-        fun resumeRun(context: Context, runId: String) {
-            runCatching { context.startService(Intent(context, TimerService::class.java).setAction(ACTION_RESTORE).putExtra(EXTRA_RUN, runId)) }
         }
         fun send(context: Context, action: String) { context.startService(Intent(context, TimerService::class.java).setAction(action)) }
     }
@@ -638,9 +598,7 @@ private val draining = Mutex()
 
 /** A cardio run's end: its result; once the outcome settles, only this run's pending entry and live snapshot go. */
 internal suspend fun recordRun(repo: KhonRepository, context: Context, s: TimerState, generation: Long?): TimerCommit =
-    repo.endTimerRun(generation) {
-        EndedRun(s.runResult(), valid = { !TimerSnapshots.revoked(context, s.runId) }) { TimerSnapshots.settle(context, s); TimerSnapshots.clearRun(context, s) }
-    }
+    repo.endTimerRun(generation) { EndedRun(s.runResult()) { TimerSnapshots.settle(context, s); TimerSnapshots.clearRun(context, s) } }
 
 internal suspend fun commitPending(app: KhonApp): List<TimerCommit> = drain(app.repo, app)
 
@@ -675,14 +633,12 @@ private suspend fun commitPass(repo: KhonRepository, context: Context): List<Tim
     }
 }
 
-/** The timer as [KhonRepository] stops, clears and brings back for a delete, a Replace import and a reset. */
+/** The timer as [KhonRepository] stops and clears it for a Replace import and a reset. */
 class ServiceTimerControl(private val context: Context) : TimerControl {
-    override suspend fun halt(): HaltedRun? = TimerService.halt()
+    override suspend fun halt() = TimerService.halt()
     override fun clear() = TimerSnapshots.clearAll(context)
-    override fun resume(halted: HaltedRun?) = if (halted != null) TimerService.resumeRun(context, halted.runId) else TimerService.restore(context)
+    override fun resume() = TimerService.restore(context)
     override fun resultPending(): Boolean = TimerService.wall.let { TimerSnapshots.resultPending(context, it.wallMs(), it.elapsedMs()) }
-    override suspend fun haltFor(sessionId: String): HaltedRun? = TimerService.haltFor(sessionId)
-    override fun clearFor(sessionId: String, halted: HaltedRun?) = TimerSnapshots.clear(context, sessionId, halted?.runId)
 }
 
 /**

@@ -578,21 +578,13 @@ show one row per work interval for manual entry.
   first. A value for a deleted session is dropped. A failed write is
   dropped and the run goes on. Values queued but not written when the
   process dies are lost.
-- A delete of the run's session, a Replace import, and a reset first
-  stop the live run they remove (a delete stops only its own session's
-  run), so its link sends nothing more. Then every value received so far
-  is written, and only then does the delete or the import run. A failed
-  delete, import, or reset keeps those values, and the stopped run comes
-  back exactly as it stood, also when a Merge finished its session
-  meanwhile. A Merge import does not stop the run, and its values keep
-  going to its session.
-- From that stop until the delete, import, or reset has committed, the
-  timer starts and restores no run of the sessions it removes (every
-  run, for Replace and reset). After the commit the stopped run, the
-  session's snapshot, and its ended results that wait to be written are
-  gone for good: none of them comes back or writes into a session that a
-  later Merge brings back with the same id. This holds also when the
-  screen that asked for the delete goes away after the commit.
+- A Replace import and a reset first stop the live run, so its link
+  sends nothing more. Then every value received so far is written, and
+  only then does the import or reset run. A failed import or reset keeps
+  those values. A single delete and a Merge import do not stop the run.
+  A value that a run still sends after its session was deleted is
+  dropped; when a later import brings back a session with the same id,
+  it is stored under that id at its real time.
 - The heart rate fill reads these values by time, of any session, next
   to Health Connect (see Heart rate). They go with their session's
   delete, a Replace import, and a reset. They are not in the backup:

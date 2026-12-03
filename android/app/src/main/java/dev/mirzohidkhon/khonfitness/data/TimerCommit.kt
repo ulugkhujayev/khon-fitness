@@ -32,39 +32,23 @@ enum class TimerCommit(val settled: Boolean) {
     FAILED(false),
 }
 
-/**
- * An ended run as its owner holds it: its [result] (null: nothing to write), how to clear its own snapshot, and
- * whether it may still commit ([valid], checked in the commit's transaction with the generation).
- */
-class EndedRun(val result: TimerRunResult?, val valid: () -> Boolean = { true }, val clear: () -> Unit)
+/** An ended run as its owner holds it: its [result] (null: nothing to write) and how to clear its own snapshot. */
+class EndedRun(val result: TimerRunResult?, val clear: () -> Unit)
 
-/** The live run that a removal stopped: its session and [runId]. */
-data class HaltedRun(val sessionId: String, val runId: String)
-
-/** The running timer, as a delete, a Replace import and a reset see it. */
+/** The running timer, as a Replace import and a reset see it. */
 interface TimerControl {
-    /** Stops the live timer without writing its result; its snapshot stays, saved as it stood. Returns the run it stopped. */
-    suspend fun halt(): HaltedRun?
-    /** Removes the timer snapshot and every pending result, whatever run they hold; none of their runs commits later. */
+    /** Stops the live timer without writing its result; its snapshot stays. */
+    suspend fun halt()
+    /** Removes the timer snapshot, whatever run it holds. */
     fun clear()
-    /**
-     * Brings the timer back after a removal rolled back: [halted] exactly as it stood, without the open-session check,
-     * or, when nothing was stopped, from the snapshot as after a process death.
-     */
-    fun resume(halted: HaltedRun?)
+    /** Brings the timer back from its snapshot, as after a process death. */
+    fun resume()
     fun resultPending(): Boolean
-    /** Stops the live timer as [halt] when its run is [sessionId]'s; the run it stopped, else null. */
-    suspend fun haltFor(sessionId: String): HaltedRun? = null
-    /**
-     * Removes [sessionId]'s snapshot and pending results, and [halted]; none of those runs commits later. Other
-     * sessions' results stay.
-     */
-    fun clearFor(sessionId: String, halted: HaltedRun?) {}
 
     object None : TimerControl {
-        override suspend fun halt(): HaltedRun? = null
+        override suspend fun halt() {}
         override fun clear() {}
-        override fun resume(halted: HaltedRun?) {}
+        override fun resume() {}
         override fun resultPending(): Boolean = false
     }
 }

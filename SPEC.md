@@ -571,6 +571,14 @@ show one row per work interval for manual entry.
   after Stop, the run's end, a new run, or the end of the timer service.
   A removed key stops the link but keeps the trace. After process death
   the graph starts again at the restore point.
+- Mi Fitness takes the band's serial port back every 60 s while it holds
+  the Nearby devices permission. Each time the band shows "Connection
+  restored" and sends no heart rate for 10 to 14 s. While a band link is
+  set up and Mi Fitness holds that permission, the timer shows a button
+  that opens the Mi Fitness app info page, before Start too. The owner
+  turns the permission off there for the workout. An unfinished cardio
+  form then shows "Turn Mi Fitness back on" until the permission is back:
+  without it Mi Fitness cannot sync the band.
 - The app stores each value the band sends during the run in the
   `band_hr` table: the run's session, the wall time when the value
   arrived, and the bpm. A pause and get ready count too; the read range

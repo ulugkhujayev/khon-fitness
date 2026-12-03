@@ -75,6 +75,7 @@ fun CardioScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
         }
         if (loadedIntervals != null) Column(Modifier.weight(1f).verticalScroll(barScroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
             fun untouched() = draft == opened && edits.isEmpty()
+            if (!s.finished) MiFitnessBackNote(Modifier.padding(bottom = 24.dp))
             if (s.finished && untouched()) {
                 ReviewEntry(hrLine(s, facts), hrSpoken(s, facts), Modifier.padding(bottom = 24.dp)) {
                     leave.visit { if (sessionState.first?.finished == true && untouched()) nav.navigate(Routes.review(s.id)) }

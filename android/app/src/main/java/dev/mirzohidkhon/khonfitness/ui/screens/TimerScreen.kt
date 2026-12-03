@@ -51,6 +51,7 @@ import dev.mirzohidkhon.khonfitness.BuildConfig
 import dev.mirzohidkhon.khonfitness.band.HeartPoint
 import dev.mirzohidkhon.khonfitness.band.HeartZones
 import dev.mirzohidkhon.khonfitness.band.LiveHeart
+import dev.mirzohidkhon.khonfitness.band.MiFitness
 import dev.mirzohidkhon.khonfitness.timer.PhaseKind
 import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.TimerState
@@ -119,8 +120,11 @@ fun TimerScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
     val heart by TimerService.heart.collectAsStateWithLifecycle()
     val trace by TimerService.trace.collectAsStateWithLifecycle()
     val maxHr = rememberMaxInUse(vm)
+    val mi = rememberMiFitness()
     TimerContent(
         state, heart, trace, maxHr, batteryOk,
+        miFitnessHolds = mi.bandWanted && mi.state == MiFitness.HOLDS_BAND,
+        onMiFitness = mi.open,
         onStop = { TimerService.send(context, TimerService.ACTION_STOP) },
         onBattery = {
             runCatching { batteryLauncher.launch(appSettingsIntent(context.packageName)) }
@@ -192,6 +196,8 @@ fun TimerContent(
     onStop: () -> Unit,
     onBattery: () -> Unit,
     onPrimary: (TimerState) -> Unit,
+    miFitnessHolds: Boolean = false,
+    onMiFitness: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
@@ -207,6 +213,7 @@ fun TimerContent(
                     drawRoundRect(K.TimerInk.copy(alpha = 0.75f), Offset(center.x - side / 2, center.y - side / 2), Size(side, side), CornerRadius(2.dp.toPx()))
                 }
                 if (!batteryOk && st != null) RoundButton(BATTERY_NOTE, Modifier.offset(72.dp, 14.dp), onBattery) { batteryMark() }
+                if (miFitnessHolds && st != null) RoundButton(MI_FITNESS_NOTE, Modifier.offset(if (batteryOk) 72.dp else 128.dp, 14.dp), onMiFitness) { bandTakenMark() }
                 if (st != null) {
                     Bpm(heart, maxHr, dim, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 16.dp))
                     val text = if (st.preparing) kotlin.math.ceil(st.preparation).toInt().toString() else mmss(st.remaining)
@@ -293,6 +300,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.batteryMark() {
     drawRoundRect(K.Zone4, Offset(center.x - 3 * u, top - 3.5f * u), Size(6 * u, 2.5f * u), CornerRadius(1 * u))
     drawLine(K.Zone4, Offset(center.x, top + 4.5f * u), Offset(center.x, top + 11.5f * u), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
     drawCircle(K.Zone4, 1.4f * u, Offset(center.x, top + 15.5f * u))
+}
+
+/** A band crossed out, in the hottest zone color, in Stop's ring: another app takes the band. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.bandTakenMark() {
+    val u = 1.dp.toPx()
+    drawCircle(K.TimerInk.copy(alpha = 0.28f), 23 * u, style = Stroke(2 * u))
+    val w = 10 * u
+    val h = 22 * u
+    drawRoundRect(K.Zone4, Offset(center.x - w / 2, center.y - h / 2), Size(w, h), CornerRadius(w / 2), style = Stroke(2 * u))
+    drawLine(K.Zone4, Offset(center.x - 9 * u, center.y - 9 * u), Offset(center.x + 9 * u, center.y + 9 * u), strokeWidth = 2.4f * u, cap = StrokeCap.Round)
 }
 
 /** Pause on an ink circle, or Play on a yellow one while the run is paused or waits for Start. */

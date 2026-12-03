@@ -12,8 +12,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [Exercise::class, Modality::class, Program::class, Block::class, BlockExercise::class,
         Session::class, SetLog::class, IntervalLog::class, Bodyweight::class, WeekPlan::class, DayOverride::class,
         Stretch::class, StretchRoutine::class, RoutineStretch::class, StretchSession::class, EatingWindow::class, WindowDay::class,
-        SessionHr::class],
-    version = 5,
+        SessionHr::class, BandHr::class],
+    version = 6,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
@@ -51,7 +51,18 @@ abstract class KhonDatabase : RoomDatabase() {
             }
         }
 
+        /** The band's live heart rate values ([BandHr]); no other table changes. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `band_hr` (`sessionId` TEXT NOT NULL, `timeMs` INTEGER NOT NULL, `bpm` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`sessionId`, `timeMs`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_band_hr_timeMs` ON `band_hr` (`timeMs`)")
+            }
+        }
+
         fun build(context: Context): KhonDatabase =
-            Room.databaseBuilder(context, KhonDatabase::class.java, "khon.db").addMigrations(MIGRATION_3_4, MIGRATION_4_5).build()
+            Room.databaseBuilder(context, KhonDatabase::class.java, "khon.db").addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }

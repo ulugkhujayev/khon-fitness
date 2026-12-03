@@ -50,8 +50,11 @@ class HeartAccess(val status: () -> HcStatus, val granted: suspend () -> Boolean
     }
 }
 
+/** The name of [BAND_ORIGIN] on the heart rate sheet: it is no installed package. */
+const val BAND_SOURCE_LABEL = "Band, live in Khon"
+
 fun appLabel(context: Context, pkg: String): String =
-    runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+    if (pkg == BAND_ORIGIN) BAND_SOURCE_LABEL else runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
 
 @Composable
 fun HeartDataScreen(
@@ -131,10 +134,11 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
     val range = hrWindow(s, zone)
     var asked by remember(range, row) { mutableStateOf<Any?>(null) }
     var failed by remember(range, row) { mutableStateOf(false) }
+    var bandFailed by remember(range, row) { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val sheet = hrSheet(s, row, rounds, zone, failed = failed) { appLabel(context, it) }
+    val sheet = hrSheet(s, row, rounds, zone, failed = failed, bandFailed = bandFailed) { appLabel(context, it) }
     Sheet(sessionName(s), onClose) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
@@ -146,6 +150,7 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
                     confirming = true
                     asked = null
                     failed = false
+                    bandFailed = false
                     vm.run { try { vm.repo.confirmRange(id, bounds.fromMs, bounds.toMs) } finally { confirming = false } }
                 }
                 if (sheet.reread) ActionRow(Icons.Restore, "Read again", enabled = !reading, divider = bounds != null) {
@@ -153,10 +158,16 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
                     val request = Any()
                     asked = request
                     failed = false
+                    bandFailed = false
                     reading = true
                     scope.launch {
                         try {
-                            if (heart.rereadHeartRate(id) == HrReread.FAILED && asked === request) failed = true
+                            val result = heart.rereadHeartRate(id)
+                            if (asked === request) when (result) {
+                                HrReread.FAILED -> failed = true
+                                HrReread.BAND_FAILED -> bandFailed = true
+                                else -> Unit
+                            }
                         } finally {
                             reading = false
                         }

@@ -55,9 +55,9 @@ class TimerHeartShotsTest {
 
     @After fun close() { TimerService.state.value = null; if (::app.isInitialized) { vm.viewModelScope.cancel(); app.scope.cancel(); app.db.close() } }
 
-    private fun content(name: String, state: TimerState?, heart: LiveHeart, trace: List<HeartPoint>, max: Int? = MockupSession.MAX, batteryOk: Boolean = true) {
+    private fun content(name: String, state: TimerState?, heart: LiveHeart, trace: List<HeartPoint>, max: Int? = MockupSession.MAX, batteryOk: Boolean = true, miFitness: Boolean = false) {
         assumeTrue(dir.isDirectory)
-        compose.setContent { KhonTheme { TimerContent(state, heart, trace, max, batteryOk, onStop = {}, onBattery = {}, onPrimary = {}) } }
+        compose.setContent { KhonTheme { TimerContent(state, heart, trace, max, batteryOk, onStop = {}, onBattery = {}, onPrimary = {}, miFitnessHolds = miFitness) } }
         shot(name)
     }
 
@@ -84,6 +84,8 @@ class TimerHeartShotsTest {
     @Test fun getReady() = content("state-get-ready", MockupSession.state(0.0).copy(preparation = 2.4), LiveHeart.Searching, emptyList())
     @Test fun noState() = content("state-null", null, LiveHeart.Off, emptyList())
     @Test fun batteryMissing() = content("state-battery-missing", work2.state, LiveHeart.Live(162), work2.trace, batteryOk = false)
+    @Test fun miFitnessHolds() = content("state-mi-fitness-holds", work2.state, LiveHeart.Held(158), work2.trace, miFitness = true)
+    @Test fun miFitnessAndBattery() = content("state-mi-fitness-and-battery", MockupSession.state(0.0).copy(awaitingStart = true), LiveHeart.Off, emptyList(), batteryOk = false, miFitness = true)
     @Test fun tenMinutes() = content("state-10-00-no-band", MockupSession.state(0.0), LiveHeart.Off, emptyList())
     @Test @Config(fontScale = 1.3f) fun tenMinutesLargeText() = content("state-10-00-font-1.3", MockupSession.state(0.0), LiveHeart.Searching, emptyList())
 

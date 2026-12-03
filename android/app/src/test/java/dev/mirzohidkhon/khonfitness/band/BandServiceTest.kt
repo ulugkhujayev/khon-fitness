@@ -5,14 +5,20 @@ import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import dev.mirzohidkhon.khonfitness.KhonApp
+import dev.mirzohidkhon.khonfitness.data.BandHr
+import dev.mirzohidkhon.khonfitness.data.BandHrSink
+import dev.mirzohidkhon.khonfitness.data.FakeClocks
 import dev.mirzohidkhon.khonfitness.data.IntervalLog
 import dev.mirzohidkhon.khonfitness.data.ItemType
 import dev.mirzohidkhon.khonfitness.data.Session
+import dev.mirzohidkhon.khonfitness.data.SystemClocks
 import dev.mirzohidkhon.khonfitness.timer.Phase
 import dev.mirzohidkhon.khonfitness.timer.PhaseKind
 import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.TimerSnapshots
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -61,6 +67,9 @@ class BandServiceTest {
     @After fun close() {
         controller?.destroy()
         TimerService.bandConnector = ::RfcommConnector
+        TimerService.bandHr = { (it.applicationContext as KhonApp).bandHrWriter }
+        TimerService.wall = SystemClocks
+        app.bandHrWriter.beforeWrite = {}
         TimerService.state.value = null
         TimerService.finished.value = null
         TimerSnapshots.clearAll(app)
@@ -369,5 +378,110 @@ class BandServiceTest {
         assertTrue(during.isNotEmpty())
         for ((name, text) in listOf("live snapshot" to during, "staged run" to after, "export" to export))
             for (bpm in listOf(187, 193)) assertFalse("$name holds $bpm", Regex("\\b$bpm\\b").containsMatchIn(text))
+    }
+
+    private val clock = FakeClocks(System.currentTimeMillis())
+    private val calls = AtomicInteger()
+
+    /** The app's writer behind a sink that counts its calls, on the test's wall clock. */
+    private fun counted() {
+        TimerService.wall = clock
+        TimerService.bandHr = { context -> val real = (context.applicationContext as KhonApp).bandHrWriter; BandHrSink { id, t, bpm -> calls.incrementAndGet(); real.record(id, t, bpm) } }
+    }
+
+    private fun stored(): List<BandHr> = runBlocking { app.bandHrWriter.drained(); dao.bandHrOnce() }
+
+    private fun awaitCalls(n: Int) = waitFor("$n values reach the writer") { calls.get() >= n }
+
+    @Test fun `C2 a value of a begun run is stored with its session and wall time, and joins the trace`() {
+        counted()
+        beginLoggedIn(work = 600)
+        at(10.0); traced(142)
+        awaitCalls(1)
+        assertEquals(listOf(BandHr("a", clock.wall, 142)), stored())
+        assertEquals(listOf(HeartPoint(10f, 142)), trace)
+    }
+
+    @Test fun `C3 a value in a pause or in get ready is stored but not traced`() {
+        counted()
+        beginLoggedIn(work = 600)
+        assertTrue(TimerService.state.value!!.preparing)
+        sample(150)
+        awaitCalls(1)
+        clock.pass(1_000)
+        at(31.0, paused = true)
+        sample(120)
+        awaitCalls(2)
+        assertEquals(listOf(BandHr("a", clock.wall - 1_000, 150), BandHr("a", clock.wall, 120)), stored())
+        assertEquals(emptyList<HeartPoint>(), trace)
+    }
+
+    @Test fun `C6 a writer that throws, or none at all, leaves the run and the link going`() {
+        TimerService.bandHr = { BandHrSink { _, _, _ -> throw IllegalStateException("database closed") } }
+        beginLoggedIn(work = 600)
+        at(10.0); traced(142)
+        at(12.0); traced(143)
+        assertEquals(LiveHeart.Live(143), TimerService.heart.value)
+        assertFalse(TimerService.state.value!!.done)
+        assertEquals(1, connector.calls.get())
+        send(TimerService.ACTION_STOP)
+        assertStopped()
+
+        controller!!.destroy(); controller = null
+        TimerService.state.value = null
+        connector = FakeConnector { FakeBandSocket(FakeBand()) }
+        TimerService.bandHr = { error("no writer") }
+        beginLoggedIn("b", work = 600)
+        at(10.0); traced(150)
+        assertEquals(listOf(HeartPoint(10f, 150)), trace)
+        assertEquals(emptyList<BandHr>(), stored())
+    }
+
+    @Test fun `C20 a held writer stores the callback times, and the first value of a time`() {
+        counted()
+        val gate = CompletableDeferred<Unit>()
+        app.bandHrWriter.beforeWrite = { gate.await() }
+        beginLoggedIn(work = 600)
+        val t = clock.wall
+        sample(140); awaitCalls(1)
+        sample(141); awaitCalls(2)
+        clock.wall = t + 10_000
+        sample(150); awaitCalls(3)
+        clock.wall = t + 10_001
+        sample(151); awaitCalls(4)
+        clock.wall = t + 60_000
+        assertEquals(emptyList<BandHr>(), runBlocking { dao.bandHrOnce() })
+        gate.complete(Unit)
+        assertEquals(listOf(BandHr("a", t, 140), BandHr("a", t + 10_000, 150), BandHr("a", t + 10_001, 151)), stored())
+    }
+
+    @Test fun `C16 C25 a key saved again, a failed write and a restore after death keep the session and append`() {
+        counted()
+        app.db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_66 BEFORE INSERT ON band_hr WHEN NEW.bpm = 66 BEGIN SELECT RAISE(ABORT, 'boom'); END")
+        beginLoggedIn(work = 600)
+        val t = clock.wall
+        sample(140); awaitCalls(1)
+        runBlocking { BandKey.of(app).clear() }
+        awaitMain("Off once the key is gone") { TimerService.heart.value == LiveHeart.Off }
+        runBlocking { assertTrue(BandKey.of(app).set(TEST_KEY)) }
+        awaitMain("a saved key starts the link again") { connector.sockets.size == 2 && band(1).loggedIn }
+        clock.wall = t + 1_000
+        sock(1).push(band(1).stats(66))
+        awaitCalls(2)
+        clock.wall = t + 2_000
+        sock(1).push(band(1).stats(141))
+        awaitCalls(3)
+        assertEquals(listOf(BandHr("a", t, 140), BandHr("a", t + 2_000, 141)), stored())
+
+        controller!!.destroy(); controller = null
+        TimerService.state.value = null
+        service().onStartCommand(Intent().setAction(TimerService.ACTION_RESTORE), 0, 1)
+        awaitMain("the run comes back") { TimerService.state.value != null }
+        assertEquals("a", TimerService.state.value!!.sessionId)
+        awaitMain("the restored run links again") { connector.sockets.size == 3 && band(2).loggedIn }
+        clock.wall = t + 3_000
+        sock(2).push(band(2).stats(142))
+        awaitCalls(4)
+        assertEquals(listOf(BandHr("a", t, 140), BandHr("a", t + 2_000, 141), BandHr("a", t + 3_000, 142)), stored())
     }
 }

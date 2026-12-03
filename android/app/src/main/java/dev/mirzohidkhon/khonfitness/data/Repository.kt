@@ -128,7 +128,8 @@ fun programLogs(sessionId: String, detail: ProgramDetail, previous: Map<String, 
 /**
  * The app's data. [since] and [origins] live in DataStore; without [origins] no session has an origin, so a swap never
  * updates the program. [clocks] give every clock fact; [requestFill] asks the heart rate fill to run and never waits.
- * [timer] is the running timer that a Replace import and a reset stop.
+ * [timer] is the running timer that a Replace import and a reset stop. [drainBand] returns when every band value
+ * received so far is written or dropped ([BandHrWriter.drained]).
  */
 class KhonRepository(
     private val dao: KhonDao,
@@ -138,6 +139,7 @@ class KhonRepository(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val requestFill: () -> Unit = {},
     private val timer: TimerControl = TimerControl.None,
+    private val drainBand: suspend () -> Unit = {},
 ) {
     private val generationCounter = AtomicLong()
 
@@ -376,6 +378,10 @@ class KhonRepository(
         dao.confirmRange(sessionId, from, to, zone).also { if (it == ConfirmRangeResult.Confirmed) requestFill() }
     /** The heart rate reader over this repository's data, generation, clocks and zone, reading from [source]. */
     fun heartFill(source: HeartSource, scope: CoroutineScope): HeartFill = HeartFill(dao, source, scope, { generation }, clocks, zone)
+    /** The writer of the band's live values into this repository's data; the app holds one per process. */
+    fun bandHrWriter(scope: CoroutineScope): BandHrWriter = BandHrWriter(dao, scope)
+    /** The stored band values as a heart rate source, read after [writer] wrote what it received. */
+    fun bandHeartSource(writer: BandHrWriter): HeartSource = BandHeartSource(dao, writer)
     fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
     val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
     /** A session with its logs, then its origin, under the origin lock. */
@@ -464,13 +470,14 @@ class KhonRepository(
     }
 
     /**
-     * A write that replaces every session ([importJson] with replace, [resetToSeed]): the timer stops first, and its
-     * snapshot goes only after the write succeeded. A failed write keeps the old data and the snapshot, and the timer
-     * comes back from it.
+     * A write that replaces every session ([importJson] with replace, [resetToSeed]): the timer stops first, then every
+     * band value received before is written, and the snapshot goes only after the write succeeded. A failed write
+     * keeps the old data, the written values and the snapshot, and the timer comes back from it.
      */
     private suspend fun replacingTimer(write: suspend () -> Unit) = timerLock.withLock {
         timer.halt()
         try {
+            drainBand()
             write()
         } catch (e: Throwable) {
             timer.resume()

@@ -70,9 +70,9 @@ const val COMPLETE_INSTANTS = 10
 /**
  * The reading of [records] for [range]. [HeartReading.rawCount] counts every sample of every record. A sample is
  * accepted inside `[from, to)` with a bpm from [BPM_MIN] to [BPM_MAX]; exact duplicates (time, bpm, package) count
- * once. The origin is the package with the most accepted samples (a tie: the first by name), and only its samples
- * count, one per instant (the first read). Complete: [COMPLETE_INSTANTS] or more instants whose first to last spans at
- * least half of the range. Buckets of [BUCKET_SEC] seconds from `from` hold the half-up mean of their samples.
+ * once. Complete: [COMPLETE_INSTANTS] or more instants whose first to last spans at least half of the range. The origin
+ * is the package with the most accepted samples among the packages whose own samples are complete, or among all when
+ * none is (a tie: the first by name), and only its samples count, one per instant (the first read). Buckets of [BUCKET_SEC] seconds from `from` hold the half-up mean of their samples.
  * A range longer than [MAX_READ_MS] is not read: its reading is empty.
  */
 fun readHeart(found: List<HeartRecord>, range: HrRange): HeartReading {
@@ -81,14 +81,20 @@ fun readHeart(found: List<HeartRecord>, range: HrRange): HeartReading {
         r.samples.filter { it.timeMs >= range.fromMs && it.timeMs < range.toMs && it.bpm in BPM_MIN..BPM_MAX }.map { r.origin to it }
     }.distinct()
     val byOrigin = accepted.groupBy({ it.first }, { it.second })
-    val origin = byOrigin.entries.sortedBy { it.key }.maxByOrNull { it.value.size }?.key
-    val points = byOrigin[origin].orEmpty().distinctBy { it.timeMs }.sortedBy { it.timeMs }
+    fun instants(samples: List<HeartPoint>) = samples.distinctBy { it.timeMs }.sortedBy { it.timeMs }
+    fun complete(points: List<HeartPoint>): Boolean {
+        val first = points.firstOrNull()?.timeMs ?: return false
+        val last = points.last().timeMs
+        return points.size >= COMPLETE_INSTANTS && spanMs(first, last) >= range.lengthMs / 2 + range.lengthMs % 2
+    }
+    val ranked = byOrigin.entries.sortedBy { it.key }
+    val origin = ranked.filter { complete(instants(it.value)) }.ifEmpty { ranked }.maxByOrNull { it.value.size }?.key
+    val points = instants(byOrigin[origin].orEmpty())
     val first = points.firstOrNull()?.timeMs
     val last = points.lastOrNull()?.timeMs
     val buckets = points.groupBy { ((it.timeMs - range.fromMs) / (BUCKET_SEC * 1000L)).toInt() }.toSortedMap()
         .map { (bucket, inside) -> HrSample(bucket * BUCKET_SEC, meanHalfUp(inside.map { it.bpm })!!) }
-    val complete = first != null && last != null && points.size >= COMPLETE_INSTANTS &&
-        spanMs(first, last) >= range.lengthMs / 2 + range.lengthMs % 2
+    val complete = complete(points)
     return HeartReading(
         buckets = buckets,
         rawCount = records.sumOf { it.samples.size },

@@ -695,6 +695,12 @@ Two lines, 88 px total, hairline between rows.
 - When the phone may stop the app with the screen off, a 48 dp ring with a
   yellow battery and alert mark sits right of Stop. It opens the app's
   settings page. It takes no other room, so nothing moves when it goes.
+- When a band link is set up and Mi Fitness holds the Nearby devices
+  permission, a 48 dp ring with a yellow crossed-out band sits right of
+  Stop, or right of the battery ring when both show. It opens the Mi
+  Fitness app info page. It speaks "Mi Fitness interrupts the band heart
+  rate every minute. Open Mi Fitness app info and turn off the Nearby
+  devices permission for this workout."
 - Screen readers: "Stop"; "Start timer", "Pause" or "Resume"; the
   battery button speaks "If the timer stops when the screen is off, allow
   Khon to run in the background in battery settings." The countdown

@@ -94,9 +94,13 @@ class BandHeartSource(private val dao: KhonDao, private val writer: BandHrWriter
     }
 }
 
+/** Health Connect could not be read and the band has values in the range: [band] holds them. */
+class HealthReadFailed(val band: List<HeartRecord>, cause: Exception) : Exception("Health Connect could not be read", cause)
+
 /**
  * The band's records plus Health Connect's. A cancellation propagates. A failed band read throws [BandReadFailed]. A
- * failed Health Connect read gives the band's records when there are any, else throws that same exception.
+ * failed Health Connect read throws [HealthReadFailed] with the band's records when there are any, else that same
+ * exception.
  */
 class CombinedHeartSource(private val health: HeartSource, private val band: HeartSource) : HeartSource {
     override suspend fun records(range: HrRange): List<HeartRecord> {
@@ -113,7 +117,7 @@ class CombinedHeartSource(private val health: HeartSource, private val band: Hea
             throw e
         } catch (e: Exception) {
             if (fromBand.isEmpty()) throw e
-            return fromBand
+            throw HealthReadFailed(fromBand, e)
         }
         return fromBand + fromHealth
     }

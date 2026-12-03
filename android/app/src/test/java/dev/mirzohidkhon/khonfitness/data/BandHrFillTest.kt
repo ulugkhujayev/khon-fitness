@@ -122,6 +122,35 @@ class BandHrFillTest {
         assertEquals(BAND_ORIGIN, row("c")!!.origins)
     }
 
+    @Test fun `a failed Health Connect reread with a short band start keeps the row Health Connect filled`() = runBlocking {
+        run("c"); band("c", to = t + 2 * MIN, stepMs = 2_400)
+        heart.answer = { miEveryMinute(t, 35, bpm = 145) }
+        assertEquals(HrReread.FILLED, fill.rereadHeartRate("c"))
+        val filled = row("c")!!
+        assertEquals(mi, filled.origin)
+        assertEquals(145, filled.avgHr)
+        heart.answer = noPermission
+        assertEquals(HrReread.FAILED, fill.rereadHeartRate("c"))
+        assertEquals(filled, row("c"))
+    }
+
+    @Test fun `a failed Health Connect pass with a short band start leaves the waiting row for the next pass`() = runBlocking {
+        run("c"); band("c", to = t + 2 * MIN, stepMs = 2_400)
+        heart.answer = { emptyList() }
+        assertEquals(HrReread.WAITING, fill.rereadHeartRate("c"))
+        val waiting = row("c")!!
+        clocks.wall = t + 8 * DAY_MS
+        heart.answer = noPermission
+        fill.fillHeartRate()
+        awaitPasses(1)
+        assertEquals(waiting, row("c"))
+        heart.answer = { miEveryMinute(t, 35, bpm = 145) }
+        fill.fillHeartRate()
+        awaitPasses(2)
+        assertEquals(HrState.FILLED, row("c")!!.state)
+        assertEquals(mi, row("c")!!.origin)
+    }
+
     @Test fun `C9 Health Connect throws and no band value is in the window fails and writes nothing`() = runBlocking {
         run("c")
         band("c", from = t - 60 * MIN, to = t - 1)

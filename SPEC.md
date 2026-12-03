@@ -637,7 +637,8 @@ complete, and only its samples count, one per instant. The read is complete
 when its origin is. Complete gives `filled`. Else the row is `waiting` while
 the range ended 7 days ago or less, then `none`. A missing Health Connect, a
 missing heart rate permission, or another Health Connect error gives the
-band values alone when there are any. Without band values, or when the band
+band values alone, and only when they are complete: then the row is
+`filled`. When they are not complete, without band values, or when the band
 values cannot be read, the read writes nothing and does not count as a try.
 
 One runner reads, one read at a time. Gym Finish, cardio Save, and the app

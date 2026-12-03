@@ -138,6 +138,7 @@ class HeartFill(
     /**
      * One read of [sessionId] under the read lock and its commit ([KhonDao.commitSessionHr]); a failed read writes nothing.
      * A `filled` row of the band stays when the new read is not `filled`: a restored backup has no band values to read again.
+     * When Health Connect failed, the band's values alone count only if they fill the session; else the read failed.
      */
     private suspend fun read(sessionId: String, auto: Boolean): HrReread = readLock.withLock {
         val began = generation()
@@ -145,16 +146,21 @@ class HeartFill(
         val range = hrWindow(session, zone()) ?: return@withLock HrReread.NO_RANGE
         val from = dao.sessionHr(sessionId)
         if (auto && (from != null && from.state != HrState.WAITING || !fillDue(range.toMs, clocks.wallMs()))) return@withLock HrReread.DROPPED
+        var healthFailed = false
         val records = try {
             source.records(range)
         } catch (e: CancellationException) {
             throw e
         } catch (e: BandReadFailed) {
             return@withLock HrReread.BAND_FAILED
+        } catch (e: HealthReadFailed) {
+            healthFailed = true
+            e.band
         } catch (e: Exception) {
             return@withLock HrReread.FAILED
         }
         val row = hrRow(sessionId, range, readHeart(records, range), clocks.wallMs(), from)
+        if (healthFailed && row.state != HrState.FILLED) return@withLock HrReread.FAILED
         if (from?.state == HrState.FILLED && from.origin == BAND_ORIGIN && row.state != HrState.FILLED) return@withLock HrReread.DROPPED
         val wrote = try {
             dao.commitSessionHr(row, from, zone) { generation() == began }

@@ -1,0 +1,88 @@
+package dev.mirzohidkhon.khonfitness.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+
+/** The origin of the band's stored values in a heart rate read. */
+const val BAND_ORIGIN = "dev.mirzohidkhon.khonfitness.band"
+
+/** Where the timer puts each band value it receives; [record] never blocks and never throws. */
+fun interface BandHrSink {
+    fun record(sessionId: String, timeMs: Long, bpm: Int)
+}
+
+/**
+ * The one writer of `band_hr` in the process. [record] takes the repository [generation] at the call and queues the
+ * value; one consumer on [scope] writes the queue in order ([KhonDao.recordBandHr]), so the first value received at a
+ * time is the one stored. A write that throws is dropped and the consumer goes on.
+ */
+class BandHrWriter(private val dao: KhonDao, scope: CoroutineScope, private val generation: () -> Long) : BandHrSink {
+    private sealed interface Item
+    private class Value(val sessionId: String, val timeMs: Long, val bpm: Int, val generation: Long) : Item
+    private class Mark(val done: CompletableDeferred<Unit>) : Item
+
+    private val queue = Channel<Item>(Channel.UNLIMITED)
+
+    /** Runs before each value's write; a test holds the consumer here. */
+    internal var beforeWrite: suspend () -> Unit = {}
+
+    init {
+        scope.launch {
+            for (item in queue) when (item) {
+                is Mark -> item.done.complete(Unit)
+                is Value -> try {
+                    beforeWrite()
+                    dao.recordBandHr(item.sessionId, item.timeMs, item.bpm) { generation() == item.generation }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Unit
+                }
+            }
+        }
+    }
+
+    override fun record(sessionId: String, timeMs: Long, bpm: Int) {
+        runCatching { queue.trySend(Value(sessionId, timeMs, bpm, generation())) }
+    }
+
+    /** Returns when every value recorded before the call is written or dropped. */
+    suspend fun drained() {
+        val mark = Mark(CompletableDeferred())
+        if (queue.trySend(mark).isSuccess) mark.done.await()
+    }
+}
+
+/**
+ * The stored band values whose time is in the range, of any session, as one record of [BAND_ORIGIN] ordered by time
+ * then session id; no record when there is none. It reads after every value received before the read is written.
+ */
+class BandHeartSource(private val dao: KhonDao, private val writer: BandHrWriter) : HeartSource {
+    override suspend fun records(range: HrRange): List<HeartRecord> {
+        writer.drained()
+        val rows = dao.bandHrIn(range.fromMs, range.toMs)
+        return if (rows.isEmpty()) emptyList() else listOf(HeartRecord(BAND_ORIGIN, rows.map { HeartPoint(it.timeMs, it.bpm) }))
+    }
+}
+
+/**
+ * The band's records plus Health Connect's. A cancellation propagates. A failed band read fails the read. A failed
+ * Health Connect read gives the band's records when there are any, else throws that same exception.
+ */
+class CombinedHeartSource(private val health: HeartSource, private val band: HeartSource) : HeartSource {
+    override suspend fun records(range: HrRange): List<HeartRecord> {
+        val fromBand = band.records(range)
+        val fromHealth = try {
+            health.records(range)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (fromBand.isEmpty()) throw e
+            return fromBand
+        }
+        return fromBand + fromHealth
+    }
+}

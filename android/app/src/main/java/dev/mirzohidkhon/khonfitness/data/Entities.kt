@@ -2,6 +2,7 @@ package dev.mirzohidkhon.khonfitness.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
@@ -179,3 +180,11 @@ data class SessionHr(
     val maxHr: Int? = null,
     val fetchedAt: Long,
 )
+
+/**
+ * One heart rate value of the band, received during a timer run of [sessionId] at [timeMs] (wall clock epoch ms, read
+ * when it arrived). The heart rate fill reads it by time ([BandHeartSource]). No foreign key, as [SessionHr]: every path
+ * that deletes a session deletes these rows too. Not in the backup.
+ */
+@Entity(tableName = "band_hr", primaryKeys = ["sessionId", "timeMs"], indices = [Index("timeMs")])
+data class BandHr(val sessionId: String, val timeMs: Long, val bpm: Int)

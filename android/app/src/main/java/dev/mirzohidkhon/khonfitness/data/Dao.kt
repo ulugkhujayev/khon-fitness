@@ -406,7 +406,7 @@ interface KhonDao {
         return SwapResult.ProgramUpdated(programSnapshot(origin.programId)?.fingerprint ?: return refused)
     }
     /** A session with its set and interval logs: all or nothing. */
-    @Transaction suspend fun deleteSessionWithLogs(id: String) { deleteSetLogsFor(id); deleteIntervalLogsFor(id); deleteSessionHr(id); deleteSession(id) }
+    @Transaction suspend fun deleteSessionWithLogs(id: String) { deleteSetLogsFor(id); deleteIntervalLogsFor(id); deleteSessionHr(id); deleteBandHr(id); deleteSession(id) }
     @Query("DELETE FROM set_logs WHERE sessionId = :sessionId") suspend fun deleteSetLogsFor(sessionId: String)
 
     @Query("SELECT * FROM interval_logs WHERE sessionId = :sessionId ORDER BY `index`") fun intervalLogs(sessionId: String): Flow<List<IntervalLog>>
@@ -467,6 +467,25 @@ interface KhonDao {
         val range = hrWindow(session, zone()) ?: row?.let { HrRange(it.fromMs, it.toMs) } ?: return false
         upsertSessionHr(SessionHr(sessionId, range.fromMs, range.toMs, HrState.OFF, fetchedAt = laterThan(row, now)))
         return true
+    }
+
+    // the band's live heart rate values
+    @Query(
+        "INSERT OR IGNORE INTO band_hr (sessionId, timeMs, bpm) SELECT :sessionId, :timeMs, :bpm " +
+            "WHERE EXISTS (SELECT 1 FROM sessions WHERE id = :sessionId)"
+    )
+    suspend fun insertBandHrIfSession(sessionId: String, timeMs: Long, bpm: Int)
+    @Query("SELECT * FROM band_hr WHERE timeMs >= :fromMs AND timeMs < :toMs ORDER BY timeMs, sessionId") suspend fun bandHrIn(fromMs: Long, toMs: Long): List<BandHr>
+    @Query("SELECT * FROM band_hr ORDER BY sessionId, timeMs") suspend fun bandHrOnce(): List<BandHr>
+    @Query("DELETE FROM band_hr WHERE sessionId = :sessionId") suspend fun deleteBandHr(sessionId: String)
+    @Query("DELETE FROM band_hr") suspend fun clearBandHr()
+
+    /**
+     * One band value, written only when [current] holds (the repository generation is the one taken when the value
+     * arrived) and the session exists, finished or not; a value at a time the session already has is ignored.
+     */
+    @Transaction suspend fun recordBandHr(sessionId: String, timeMs: Long, bpm: Int, current: () -> Boolean) {
+        if (current()) insertBandHrIfSession(sessionId, timeMs, bpm)
     }
 
     // bodyweight
@@ -738,7 +757,7 @@ interface KhonDao {
 
     @Transaction
     suspend fun clearAll() {
-        clearSetLogs(); clearIntervalLogs(); clearSessionHr(); clearSessions(); clearBlockExercises(); clearBlocks(); clearPrograms()
+        clearSetLogs(); clearIntervalLogs(); clearSessionHr(); clearBandHr(); clearSessions(); clearBlockExercises(); clearBlocks(); clearPrograms()
         clearExercises(); clearModalities(); clearBodyweights(); clearWeekPlan(); clearOverrides()
         clearRoutineStretches(); clearStretchSessions(); clearStretchRoutines(); clearStretches(); clearEatingWindow(); clearWindowDays()
     }

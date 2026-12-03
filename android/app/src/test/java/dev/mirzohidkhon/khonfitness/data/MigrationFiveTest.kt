@@ -20,8 +20,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Databases of versions 1 to 4, made from the exported schemas, open at version 5 through [KhonDatabase.build]. Every
- * old column reads back equal; only a finished imported cardio session gets a range.
+ * Databases of versions 1 to 4, made from the exported schemas, open at the current version through [KhonDatabase.build].
+ * Every old column reads back equal; only a finished imported cardio session gets a range.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -114,14 +114,15 @@ class MigrationFiveTest {
         if (it.sourceId != null) it.copy(timedFrom = it.startedAt, timedTo = it.finishedAt) else it
     }
 
-    @Test fun `a version 4 database opens at 5 with every row and an empty heart rate table`() = runBlocking {
+    @Test fun `a version 4 database opens at 6 with every row and empty heart rate tables`() = runBlocking {
         val dao = migrateFrom(4)
-        assertEquals(5, db!!.openHelper.readableDatabase.version)
+        assertEquals(6, db!!.openHelper.readableDatabase.version)
         assertEquals(expected(4).sortedBy { it.id }, dao.sessionsOnce().sortedBy { it.id })
         assertEquals(listOf(setLog), dao.allSetLogsOnce())
         assertEquals(listOf(interval), dao.intervalLogsOnce())
         assertEquals(listOf(override), dao.overridesOnce())
         assertEquals(emptyList<SessionHr>(), dao.sessionHrOnce())
+        assertEquals(emptyList<BandHr>(), dao.bandHrOnce())
     }
 
     @Test fun `only the finished imported cardio session gets the band's bounds as its range`() = runBlocking {
@@ -145,16 +146,17 @@ class MigrationFiveTest {
 
     private fun migrateFromCurrent(): KhonDao = db!!.dao()
 
-    @Test fun `databases of versions 1, 2 and 3 reach 5 with their rows`() = runBlocking {
+    @Test fun `databases of versions 1, 2 and 3 reach 6 with their rows`() = runBlocking {
         for (version in 1..3) {
             db?.close()
             val dao = migrateFrom(version)
-            assertEquals(5, db!!.openHelper.readableDatabase.version)
+            assertEquals(6, db!!.openHelper.readableDatabase.version)
             assertEquals("v$version", expected(version).sortedBy { it.id }, dao.sessionsOnce().sortedBy { it.id })
             assertEquals("v$version", listOf(setLog), dao.allSetLogsOnce())
             assertEquals("v$version", listOf(interval), dao.intervalLogsOnce())
             assertEquals("v$version", listOf(override.copy(auto = false)), dao.overridesOnce())
             assertEquals("v$version", emptyList<SessionHr>(), dao.sessionHrOnce())
+            assertEquals("v$version", emptyList<BandHr>(), dao.bandHrOnce())
         }
     }
 }

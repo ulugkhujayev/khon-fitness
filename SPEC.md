@@ -571,13 +571,25 @@ show one row per work interval for manual entry.
   after Stop, the run's end, a new run, or the end of the timer service.
   A removed key stops the link but keeps the trace. After process death
   the graph starts again at the restore point.
-- The app stores no heart rate from the band. Nothing from the link, the
-  trace included, goes into Room, a timer snapshot, a session, the cardio
-  form, a backup, a log, or Health Connect.
+- The app stores each value the band sends during the run in the
+  `band_hr` table: the run's session, the wall time when the value
+  arrived, and the bpm. A pause and get ready count too; the read range
+  cuts what does not belong. Two values at the same millisecond keep the
+  first. A value for a deleted session, or one queued before a backup
+  import or a reset, is dropped. A failed write is dropped and the run
+  goes on. Values queued but not written when the process dies are lost.
+- The heart rate fill reads these values by time, of any session, next
+  to Health Connect (see Heart rate). They go with their session's
+  delete, a Replace import, and a reset. They are not in the backup:
+  the session's `session_hr` row, which is, holds the 5 second buckets.
+- Nothing else from the link, the trace included, goes into Room, a
+  timer snapshot, a session, the cardio form, a backup, a log, or Health
+  Connect.
 
 ## Heart rate
 
-The app reads the band's heart rate from Health Connect for the time range
+The app reads the band's heart rate from Health Connect, and the band
+values it stored itself during a timer run (`band_hr`), for the time range
 of each workout. It reads only, writes only `session_hr`, and never writes a
 column the owner can type into. A typed value shows where it exists; a
 measured value shows only where the typed one is empty. No data is better
@@ -609,12 +621,17 @@ minutes to 6 hours. A session moved to another date has no range.
 
 A read takes every record that touches the range from every page. It
 accepts samples inside the range with 30 to 230 bpm, and drops exact
-duplicates. The package with the most accepted samples is the origin, and
-only its samples count, one per instant. The read is complete with 10 or
-more instants that span at least half of the range. Complete gives
-`filled`. Else the row is `waiting` while the range ended 7 days ago or
-less, then `none`. A missing Health Connect, a missing heart rate
-permission, or any error writes nothing and does not count as a try.
+duplicates. The stored band values are one more package,
+`dev.mirzohidkhon.khonfitness.band`; at one millisecond the value of the
+lower session id counts. A package is complete with 10 or more instants that
+span at least half of the range. The origin is the package with the most
+accepted samples among the complete ones, or among all when none is
+complete, and only its samples count, one per instant. The read is complete
+when its origin is. Complete gives `filled`. Else the row is `waiting` while
+the range ended 7 days ago or less, then `none`. A missing Health Connect, a
+missing heart rate permission, or another Health Connect error gives the
+band values alone when there are any. Without band values, or when the band
+values cannot be read, the read writes nothing and does not count as a try.
 
 One runner reads, one read at a time. Gym Finish, cardio Save, and the app
 coming to the foreground (at most once per 10 minutes of elapsed time) ask
@@ -626,8 +643,11 @@ transaction, the session still exists, no import or reset ran since the
 read began, the range is unchanged, and the row is the one the read started
 from.
 
-Reread reads one session now, at any age and from any state. Remove turns
-the row off with no samples and no values, and no pass reads it again.
+Reread reads one session now, at any age and from any state. A filled row
+from the band stays when the new read is not filled: after a restored
+backup the band values are gone, and the row holds the only copy. Remove
+turns the row off with no samples and no values, and no pass reads it
+again; the band values stay, so a reread can fill it again.
 
 The average of a work round is computed when shown, from the buckets of a
 filled row inside the round's times, when 2 or more buckets fall inside.

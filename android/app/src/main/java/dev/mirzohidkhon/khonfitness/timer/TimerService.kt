@@ -55,6 +55,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import dev.mirzohidkhon.khonfitness.data.BandHrSink
 import dev.mirzohidkhon.khonfitness.data.Clocks
 import dev.mirzohidkhon.khonfitness.data.EndedRun
 import dev.mirzohidkhon.khonfitness.data.SystemClocks
@@ -267,7 +268,8 @@ class TimerService : Service() {
     /**
      * The band link of a begun interval run: only with a valid band key and the Bluetooth permission. It follows the
      * stored key for the whole run: a removed key ends the link, a saved one starts it again. It runs on its own
-     * threads and only ever sets [heart]; a failure there ends in Off or a reconnect, never in the timer.
+     * threads, sets [heart], and hands each value with the wall time of its arrival to [bandHr] for the run's session,
+     * in a pause too; a failure there ends in Off or a reconnect, never in the timer.
      */
     private fun startLink(s: TimerState) {
         if (s.stretch || s.done || s.awaitingStart || linkRun == s.runId) return
@@ -275,6 +277,7 @@ class TimerService : Service() {
         linkRun = s.runId
         val context = applicationContext
         val connector = bandConnector
+        val sink = runCatching { bandHr(context) }.getOrNull()
         linking = scope.launch {
             try {
                 val keys = withContext(Dispatchers.IO) { BandKey.of(context) }
@@ -285,7 +288,7 @@ class TimerService : Service() {
                 runCatching {
                     BandLink(BandKey.secretOf(hex), connector(context), onHeart = { heartState.value = it }, phoneName = Build.MODEL.orEmpty(),
                         sdk = Build.VERSION.SDK_INT, now = SystemClock::elapsedRealtime, log = { Log.i(BAND_TAG, it) },
-                        onSample = { bpm -> addSample(s.runId, bpm) }).also { link = it }.start()
+                        onSample = { bpm -> sink?.let { k -> runCatching { k.record(s.sessionId, wall.wallMs(), bpm) } }; addSample(s.runId, bpm) }).also { link = it }.start()
                 }.onFailure { dropLink() }
                 }
             } catch (e: CancellationException) {
@@ -534,6 +537,8 @@ class TimerService : Service() {
         private const val BAND_TAG = "KhonBand"
         /** How the service reaches the band; tests put a fake socket here. */
         @Volatile internal var bandConnector: (Context) -> BandConnector = ::RfcommConnector
+        /** Where the service stores each band value of a run; tests put a fake writer here. */
+        @Volatile internal var bandHr: (Context) -> BandHrSink = { (it.applicationContext as KhonApp).bandHrWriter }
         @Volatile private var live: TimerService? = null
         /** The wall clock of every clock fact the service takes; elapsed realtime comes from [SystemClock]. */
         @Volatile internal var wall: Clocks = SystemClocks

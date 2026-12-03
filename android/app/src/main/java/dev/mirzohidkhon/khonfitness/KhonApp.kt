@@ -1,7 +1,6 @@
 package dev.mirzohidkhon.khonfitness
 
 import android.app.Application
-import dev.mirzohidkhon.khonfitness.data.BandHeartSource
 import dev.mirzohidkhon.khonfitness.data.BandHrWriter
 import dev.mirzohidkhon.khonfitness.data.CombinedHeartSource
 import dev.mirzohidkhon.khonfitness.data.HeartFill
@@ -39,8 +38,8 @@ class KhonApp : Application() {
             drainBand = { bandHrWriter.drained() })
     }
     /** The one writer of the band's live values in the process. */
-    val bandHrWriter: BandHrWriter by lazy { BandHrWriter(db.dao(), scope) }
-    val heartFill: HeartFill by lazy { repo.heartFill(CombinedHeartSource(HealthHeartSource(this), BandHeartSource(db.dao(), bandHrWriter)), scope) }
+    val bandHrWriter: BandHrWriter by lazy { repo.bandHrWriter(scope) }
+    val heartFill: HeartFill by lazy { repo.heartFill(CombinedHeartSource(HealthHeartSource(this), repo.bandHeartSource(bandHrWriter)), scope) }
     val nightStore: NightStore by lazy { NightStore(HealthSleepSource(this), scope) }
 
     override fun onCreate() {

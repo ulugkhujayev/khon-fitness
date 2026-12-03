@@ -378,6 +378,10 @@ class KhonRepository(
         dao.confirmRange(sessionId, from, to, zone).also { if (it == ConfirmRangeResult.Confirmed) requestFill() }
     /** The heart rate reader over this repository's data, generation, clocks and zone, reading from [source]. */
     fun heartFill(source: HeartSource, scope: CoroutineScope): HeartFill = HeartFill(dao, source, scope, { generation }, clocks, zone)
+    /** The writer of the band's live values into this repository's data; the app holds one per process. */
+    fun bandHrWriter(scope: CoroutineScope): BandHrWriter = BandHrWriter(dao, scope)
+    /** The stored band values as a heart rate source, read after [writer] wrote what it received. */
+    fun bandHeartSource(writer: BandHrWriter): HeartSource = BandHeartSource(dao, writer)
     fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
     val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
     /** A session with its logs, then its origin, under the origin lock. */

@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import dev.mirzohidkhon.khonfitness.data.*
+import dev.mirzohidkhon.khonfitness.openStretch3d
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Routes
 import dev.mirzohidkhon.khonfitness.ui.Icons
@@ -441,6 +442,7 @@ private fun Settings(vm: AppViewModel, onHeartData: () -> Unit) {
         ListRow("Heart rate data", divider = false, leading = { IconTile(Icons.Heart, K.Red) }, onClick = onHeartData)
         MaxHeartRow(vm, divider = true)
         BandLinkRow(divider = true)
+        ListRow("3D stretches", leading = { IconTile(Icons.Rotate3d, K.StudioAccent) }) { context.openStretch3d() }
     }
 
     val status = updateStatus(update, progress, downloadError)

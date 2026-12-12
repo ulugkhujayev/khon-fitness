@@ -17,8 +17,8 @@ android {
         applicationId = "dev.mirzohidkhon.khonfitness"
         minSdk = 28
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.9.0"
+        versionCode = 33
+        versionName = "0.10.0"
     }
 
     signingConfigs {
@@ -97,6 +97,9 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.health.connect)
     implementation(libs.androidx.glance.appwidget)
+    implementation(libs.filament.android)
+    implementation(libs.filament.gltfio)
+    implementation(libs.filament.utils)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

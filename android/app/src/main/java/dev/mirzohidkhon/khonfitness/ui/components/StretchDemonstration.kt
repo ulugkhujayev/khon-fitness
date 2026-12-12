@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +42,7 @@ import dev.mirzohidkhon.khonfitness.data.DemoView
 import dev.mirzohidkhon.khonfitness.data.StretchDemo
 import dev.mirzohidkhon.khonfitness.data.demoPhotoPath
 import dev.mirzohidkhon.khonfitness.data.forDemoSide
+import dev.mirzohidkhon.khonfitness.openStretch3d
 import dev.mirzohidkhon.khonfitness.ui.Icons
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import kotlinx.coroutines.Dispatchers
@@ -272,6 +275,18 @@ fun StretchDemonstration(figure: String, mirror: Boolean = false, preview: Boole
         Box(panel.fillMaxWidth()) {
             // Sized by the box, so the photo's own size never counts toward the minimum the player reserves for it.
             DemoPanel(frame, waits = frame.photo.let { it != null && it.path != path }, Modifier.matchParentSize())
+            if (preview && figure in Figures.keys) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(role = Role.Button) { context.openStretch3d(figure, mirror) }
+                        .semantics { contentDescription = "View in 3D" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("3D", color = K.StudioAccent, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.background(K.StudioControl, RoundedCornerShape(12.dp)).padding(12.dp, 6.dp))
+                }
+            }
             // Over the image's bottom corners, 10 dp in (6 dp and the 48 dp target's edge), like a video player's controls.
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 if (preview) DemoControl(if (playing) Icons.Pause else Icons.Play, if (playing) "Pause demo" else "Play demo") {

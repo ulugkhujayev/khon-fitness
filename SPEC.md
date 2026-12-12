@@ -907,6 +907,11 @@ Each stretch has a start photo and a hold photo (Cat cow also a setup
 photo), shot from the side and from the front. Numbered steps each show
 one of them, and Change view switches between the side and the front.
 Demo playback is independent of the exercise clock.
+Before Start and in the editor, **3D** opens the selected guide on the
+current side. The photo demonstration waits until the viewer closes.
+The timed stretch keeps its photos and instructions. Settings opens
+the same viewer with a choice of nine stretches. All motion data and
+images ship in the app.
 Each stretch and side change waits for the user to start the next one.
 Skip moves to the next stretch or side; Back returns to the one before
 with its timer reset, waiting for Start, and takes back its done or

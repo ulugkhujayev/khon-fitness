@@ -46,6 +46,10 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".Stretch3dActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+        <activity
             android:name=".update.UpdateActivity"
             android:exported="false"
             android:excludeFromRecents="true"

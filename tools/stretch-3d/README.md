@@ -1,12 +1,16 @@
 # Stretch avatar
 
-Khon Fitness shows nine stretches in 3D. The athlete wears a crew-neck T-shirt and long training pants. Select Stone, Clay or Pine while the athlete moves. Drag to turn the camera, pinch to zoom or move the slider to any point in the cycle. **Mirror** changes sides. **Reset** returns the camera to the starting angle for that side. Turn on **Muscles** to see the highlight. In Elephant Walks, the highlight follows the straighter leg.
-
-Open **Settings → 3D stretches** for all nine. To view one stretch, tap **3D** on its photo before you start or in the editor. Back returns to the same photo. The timer uses the photo instructions.
+The routine player and stretch editor use the same 3D viewer. Each of
+the nine built-in stretches has one animation. Drag to rotate the camera,
+pinch to zoom or double-tap to reset it. The guide follows the timer
+during repetitions and holds the final pose during timed holds.
 
 ## Standalone Android preview
 
-Use the following command from the repository root to build **Khon Stretches** for arm64 devices running Android 9 or later. The preview uses a separate application ID ending in `.stretchpreview`. It opens directly to the figure and reads local assets. The Gradle script disables release variants for this invocation.
+Build the development preview from the repository root for arm64 devices
+running Android 9 or later. The separate package ends in `.stretchpreview`.
+Use its controls to compare camera angles, outfits and animation clips.
+Only the preview includes these selectors. The Gradle script disables release variants for this invocation.
 
 ```sh
 ./android/gradlew -p android -I "$PWD/tools/stretch-3d/preview.gradle" :app:assembleDebug --max-workers=4

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 
 @Composable
@@ -46,6 +48,15 @@ internal class StretchTimeline {
     private var mirror = false
     private var orbit = StretchOrbit()
     private var timing = StretchTiming.fallback
+    private var target: Float? = null
+    val cycle: Float get() = timing.cycleAtProgress(progress)
+
+    fun follow(cycle: Float?): Boolean {
+        if (target == cycle) return false
+        target = cycle
+        if (cycle != null) seek(timing.progressAtCycle(cycle))
+        return true
+    }
 
     fun select(name: String, side: Boolean, timing: StretchTiming, control: StretchOrbitControl) {
         val resume = clip == name
@@ -53,6 +64,7 @@ internal class StretchTimeline {
         if (resume) clock.suspend() else clock.restart()
         clip = name
         this.timing = timing
+        target?.let { seek(timing.progressAtCycle(it)) }
         frame(control.orbit, side)
     }
 
@@ -97,6 +109,7 @@ internal fun Stretch3dView(
     timeline: StretchTimeline = rememberSaveable(saver = StretchTimeline.Saver) { StretchTimeline() },
     kit: String = "lagoon",
     highlight: Boolean = true,
+    cycle: Float? = null,
 ) {
     val assets = LocalContext.current.assets
     var geometry by remember { mutableStateOf<StretchGeometry?>(null) }
@@ -115,14 +128,20 @@ internal fun Stretch3dView(
             }
         }
     }
+    if (failed && athlete == null) {
+        Box(modifier.background(K.Studio), contentAlignment = Alignment.Center) {
+            Text("3D view unavailable", color = K.Text)
+        }
+        return
+    }
     if (failed || active?.failed == true) {
-        StretchFallback(figure, mirror, playing, modifier, resetSignal, onClipNames, timeline, fabric, highlight)
+        StretchFallback(figure, mirror, playing, modifier, resetSignal, onClipNames, timeline, fabric, highlight, cycle)
         return
     }
     LaunchedEffect(assets) {
         try {
             val avatar = withContext(Dispatchers.IO) {
-                StretchGeometry(ByteBuffer.wrap(assets.readStretch("man.glb")))
+                StretchAthlete.read(assets)
             }
             geometry = avatar
             onClipNames?.invoke(avatar.stages.keys.toList())
@@ -169,7 +188,7 @@ internal fun Stretch3dView(
             AndroidView(
                 factory = { Stretch3dSurface(it, athlete, timeline).also { view -> surface = view } },
                 modifier = Modifier.fillMaxSize(),
-                update = { it.update(mirror, playing, resetSignal, highlight) },
+                update = { it.update(mirror, playing, resetSignal, highlight, cycle) },
                 onRelease = { it.release() },
             )
         }
@@ -182,6 +201,14 @@ internal fun Stretch3dView(
             }
         }
     }
+}
+
+private object StretchAthlete {
+    private var model = WeakReference<StretchGeometry>(null)
+
+    @Synchronized
+    fun read(assets: AssetManager): StretchGeometry =
+        model.get() ?: StretchGeometry(ByteBuffer.wrap(assets.readStretch("man.glb"))).also { model = WeakReference(it) }
 }
 
 private fun AssetManager.readStretch(name: String) = open("stretch_3d/$name").use { it.readBytes() }
@@ -250,6 +277,7 @@ private class Stretch3dSurface(
         gestures.endTouch()
         scene.draw = null
         clip = null
+        presented = false
         playingReady = false
         timeline.select(name, mirror, timing, control)
         contentDescription = "3D view of ${Figures.name(name)}. Drag to turn."
@@ -285,7 +313,8 @@ private class Stretch3dSurface(
         invalidateScene()
     }
 
-    fun update(mirror: Boolean, playing: Boolean, resetSignal: Int, highlight: Boolean) {
+    fun update(mirror: Boolean, playing: Boolean, resetSignal: Int, highlight: Boolean, cycle: Float?) {
+        if (timeline.follow(cycle)) invalidateScene()
         if (this.highlight != highlight) {
             this.highlight = highlight
             invalidateScene()

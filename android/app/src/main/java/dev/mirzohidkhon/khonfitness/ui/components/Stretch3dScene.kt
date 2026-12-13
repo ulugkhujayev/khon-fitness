@@ -37,7 +37,7 @@ internal class Stretch3dScene {
     val renderer = engine.createRenderer().apply {
         clearOptions = Renderer.ClearOptions().apply {
             clear = true
-            clearColor = doubleArrayOf(.014, .026, .048, 1.0)
+            clearColor = doubleArrayOf(.012, .012, .013, 1.0)
         }
     }
     private val ambient = IndirectLight.Builder()
@@ -93,7 +93,6 @@ internal class Stretch3dScene {
     private var fabricTexture: Texture? = null
     private var animationIndex = -1
     private var duration = 0f
-    private var standIn = false
     private var lastTime = -1L
     private var stage: StretchStage? = null
     private val expression = FloatArray(2)
@@ -110,7 +109,7 @@ internal class Stretch3dScene {
 
     fun load(
         figure: String,
-        source: StretchModel<ByteBuffer>,
+        source: ByteBuffer,
         glow: StretchGlow?,
         fitCamera: Boolean,
         nextStage: StretchStage?,
@@ -118,7 +117,7 @@ internal class Stretch3dScene {
         val current = model
         val texture = glowTexture
         if (current != null && !loading && texture != null && glow != null &&
-            stage != null && nextStage != null && !source.isStandIn && selectAnimation(current, figure)
+            stage != null && nextStage != null && selectAnimation(current, figure)
         ) {
             uploadGlow(glow)
             stage = nextStage
@@ -128,7 +127,7 @@ internal class Stretch3dScene {
         unload()
         stage = nextStage
         glowImage = glow
-        val asset = assets.createAsset(source.data)
+        val asset = assets.createAsset(source)
         if (asset == null) {
             unload()
             return false
@@ -139,7 +138,6 @@ internal class Stretch3dScene {
             return false
         }
         loading = true
-        standIn = source.isStandIn
         if (!selectAnimation(asset, figure)) {
             unload()
             return false
@@ -151,11 +149,7 @@ internal class Stretch3dScene {
 
     private fun selectAnimation(asset: FilamentAsset, figure: String): Boolean {
         val animator = asset.instance.animator
-        animationIndex = if (standIn) {
-            0.takeIf { animator.animationCount > 0 } ?: -1
-        } else {
-            (0 until animator.animationCount).firstOrNull { animator.getAnimationName(it) == figure } ?: -1
-        }
+        animationIndex = (0 until animator.animationCount).firstOrNull { animator.getAnimationName(it) == figure } ?: -1
         duration = if (animationIndex >= 0) animator.getAnimationDuration(animationIndex) else 0f
         return duration > 0f
     }
@@ -209,7 +203,13 @@ internal class Stretch3dScene {
             val isMat = mat != 0 && node == mat
             renderables.setCastShadows(component, !isMat)
             renderables.setReceiveShadows(component, isMat)
-            if (isMat) continue
+            if (isMat) {
+                for (primitive in 0 until renderables.getPrimitiveCount(component)) {
+                    renderables.getMaterialInstanceAt(component, primitive)
+                        .setParameter("baseColorFactor", .024f, .022f, .022f, 1f)
+                }
+                continue
+            }
             renderables.setCulling(component, false)
             val offset = stage?.expressionOffset ?: -1
             if (offset >= 0 && renderables.getMorphTargetCount(component) == offset + 2) athlete = component
@@ -289,8 +289,7 @@ internal class Stretch3dScene {
 
     fun animate(elapsedNanos: Long): Boolean {
         if (!animated || elapsedNanos == lastTime) return false
-        val time = if (standIn) standInPoseSeconds(elapsedNanos, duration)
-        else timing.pose(elapsedNanos).coerceAtMost(duration)
+        val time = timing.pose(elapsedNanos).coerceAtMost(duration)
         val animator = checkNotNull(model).instance.animator
         animator.applyAnimation(animationIndex, time)
         applyGlow(stretchDepth(time))

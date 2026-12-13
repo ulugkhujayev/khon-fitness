@@ -1,11 +1,8 @@
 # Stretch demonstrations
 
-Nine 3D human guides, each with two camera angles and numbered setup,
-movement, and hold steps. Android plays offline sprite sheets. There is no
-browser, network dependency, or runtime 3D engine.
-
-The app no longer ships these sprite sheets. Since the photo player it shows
-studio photos from `android/app/src/main/assets/stretch_demos/`.
+These tools produced the original sprite sheets. The Android app now
+uses the [3D viewer](../stretch-3d/README.md). The commands below write
+old assets into the source tree. Use a separate checkout for that work.
 
 The model uses a continuous athletic human mesh with its native skeleton and
 skin weights. It is drawn like an anatomy atlas: near-white skin with muscle

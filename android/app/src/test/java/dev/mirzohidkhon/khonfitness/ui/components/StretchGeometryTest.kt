@@ -25,6 +25,41 @@ class StretchGeometryTest {
     private val avatar by lazy { StretchGeometry(ByteBuffer.wrap(File(root, "man.glb").readBytes())) }
 
     @Test
+    fun aLateLoadOrRendererChangeKeepsTheTimerPosition() {
+        val timeline = StretchTimeline()
+        val camera = StretchOrbitControl(20.0, 150.0)
+        val timing = avatar.stages.getValue("wgs").timing
+        for (seconds in listOf(7.5, 8.25, 10.0)) {
+            val cycle = (seconds * 4 / 20 % 1).toFloat()
+            timeline.follow(cycle)
+            repeat(2) {
+                timeline.select("wgs", true, timing, camera)
+                assertEquals(cycle, timeline.cycle, .00001f)
+                val pose = timing.pose(timeline.clock.elapsedNanos)
+                when (seconds) {
+                    7.5 -> assertEquals(.5f, pose, .00001f)
+                    8.25 -> assertTrue(pose > .5f)
+                    10.0 -> assertEquals(0f, pose, .00001f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun halfOfEachRepetitionReachesTheAuthoredHoldOnBothSides() {
+        for ((name, stage) in avatar.stages) {
+            val timeline = StretchTimeline()
+            val camera = StretchOrbitControl(20.0, 150.0)
+            for (mirror in listOf(false, true)) {
+                timeline.select(name, mirror, stage.timing, camera)
+                timeline.follow(.5f)
+                assertEquals(.5f, timeline.cycle, .00001f)
+                assertEquals(name, .5f, stage.timing.pose(timeline.clock.elapsedNanos), .00001f)
+            }
+        }
+    }
+
+    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun fallbackKeepsOppositeSidesOfTheElephantMask() {
         val image = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888)

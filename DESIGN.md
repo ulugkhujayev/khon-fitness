@@ -526,13 +526,13 @@ Two lines, 88 px total, hairline between rows.
   begins a visible 3, 2, 1 preparation countdown. Exercise time starts after 1.
 - Each stretch and side change waits for another tap. Skip also opens the
   next ready screen. Cardio work/rest intervals still advance automatically.
-- Background is black while ready, preparing, or paused, and green while
-  stretching. State is also shown in text.
+- Keep the black background throughout the routine. Show the current
+  state in text. Use the orange accent and black text for the main action.
 - Screen margins are 16 dp. The top bar's sides are equal, 96 dp: Stop
   on the left, Back and Skip on the right, each a 48 dp target. The
   routine title is centered, up to two lines. Stop (an X), Back
   (backward-end) and Skip (forward-end) are 40 px round controls, a
-  white symbol on white at 18 percent, readable on black and on green;
+  white symbol on white at 18 percent, readable on black.
   Skip is dim when there is nothing to skip, Back on the first stretch. 10 px under the bar, the run's
   progress: one 3 px segment per stretch and side, 3 px apart (done white
   at 60 percent, the current one white, the rest white at 18 percent) and
@@ -543,42 +543,18 @@ Two lines, 88 px total, hairline between rows.
   button under Start to test a routine quickly.
 - One primary action stays at the bottom: Start, Pause, or Resume. Content
   scrolls above it on short screens or with large text. Controls never overlap.
-- The stretch name and side appear above a photo demonstration: one man in
-  a studio, on black, a start photo and a hold photo per stretch (Cat cow
-  also has a setup photo), each from the side and from the front. Before
-  Start, the guide shows each step for 2.6 s in turn, and the photo
-  cross-fades in 300 ms when it changes. Play demo restarts the lesson.
-  Change view switches between the side and the front and keeps the pose.
-  Each step has a plain instruction.
-  Play/Pause and Change view are 40 px round controls (48 px targets) over the image's
-  bottom corners, 10 px in, a white symbol on black at 45 percent, like a
-  video player's. The steps are a timeline: 26 px numbered nodes on a
-  3 px line, each title under its node in footnote muted. Nodes before
-  the shown step are accent with black numbers, the shown one also sits
-  in a 34 px accent-tinted halo with its title white and semibold, later
-  ones are Surface3 with muted numbers. The line runs between the first
-  and the last node in Surface2. While the guide plays it fills in accent
-  toward the next step; a tap on a step stops the guide, shows that step's
-  photo and fills the line to its node. During the stretch the steps are
-  hidden. The same demonstration heads the stretch editor at 208 px high.
-- The photo sits in a black panel with 16 px corners, fitted whole: never
-  cropped, never stretched. In the player the panel is as wide as the
-  content and takes the height the other controls leave, from 240 px up to
-  the photo's own 720:820 shape. When even 240 px does not leave room, the
-  content scrolls above Start. The list thumbnail is the side hold photo.
-- A 3D button at the top right of the ready photo and editor preview
-  opens the full-screen athlete. Drag to rotate, pinch to zoom or use
-  the slider to inspect a movement. Mirror switches sides. Reset restores
-  the view. Back returns to the photo without starting the timer.
-- Demo playback does not start the exercise clock. A new stretch or side
-  opens with its demonstration playing. The Start button stays fixed below
-  the scrollable guide, timer, and routine progress. The panel keeps the
-  last photo until the next one has loaded, so it never shows empty.
-- A held stretch shows the photo and instruction of the last step. A
-  stretch that moves in reps shows the start photo for the first half of
-  each half-cycle and the hold photo for the second, with the instruction
-  of the last step that uses that photo. Paused reps stop on their photo.
-- Right-side guides mirror the photo and swap left and right in the cues.
+- Show the stretch name and side above one interactive 3D model. Use a
+  charcoal floor and mat. Highlight the working muscles in orange.
+  Drag to turn, pinch to zoom and double-tap to reset the camera.
+- Before Start, play the movement and show its instruction steps. Tap a
+  step to inspect that pose. Each new stretch and side starts its own
+  preview. Use the same viewer and steps in the stretch editor.
+- During exercise, hide the steps and show the cue. A hold keeps the
+  model at full extension. A repetition follows the timer through the
+  movement and back. Pause freezes the model at its current position.
+  On the right side, mirror the model and swap left and right in the cue.
+- Keep the timer and instructions available if the renderer fails.
+  If a stretch has no matching guide, omit the model.
 - Beeps and speech use Android media audio and its selected output. The
   notification is silent. Disconnecting headphones pauses active playback.
 - A run's result is written once. A session the user deleted can come back

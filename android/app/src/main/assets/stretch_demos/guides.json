@@ -5,23 +5,21 @@
       {
         "title": "Set up",
         "instruction": "Step your left foot outside your left hand, knee over ankle. Keep your right leg long.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Lower",
         "instruction": "Plant your right hand. Exhale and lower your left elbow inside your left foot.",
-        "pose": "start"
+        "cycle": 0.04,
+        "cueFrom": 0.02
       },
       {
         "title": "Rotate",
         "instruction": "Inhale. Open your chest left and reach your left hand up. Follow it with your eyes.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.095
       }
-    ],
-    "moving": true,
-    "reps": [
-      "start",
-      "hold"
     ]
   },
   "needle": {
@@ -30,20 +28,22 @@
       {
         "title": "Set up",
         "instruction": "Start on hands and knees. Put your hands under your shoulders.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Thread",
         "instruction": "Exhale. Slide your left arm under your right arm, palm up.",
-        "pose": "hold"
+        "cycle": 0.238,
+        "cueFrom": 0.08
       },
       {
         "title": "Hold",
         "instruction": "Rest your left shoulder and ear on the mat. Keep your hips over your knees and breathe.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.35
       }
-    ],
-    "moving": false
+    ]
   },
   "ninety": {
     "name": "90/90 stretch",
@@ -51,25 +51,28 @@
       {
         "title": "Set up",
         "instruction": "Sit tall with both sit bones down. Bend your knees and plant your feet.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Front leg",
         "instruction": "Lower your left knee in front. Bend it to 90 degrees with your calf on the floor.",
-        "pose": "hold"
+        "cycle": 0.104,
+        "cueFrom": 0.055
       },
       {
         "title": "Back leg",
         "instruction": "Take your right thigh out to the side. Bend the knee to 90 degrees, with the lower leg pointing back.",
-        "pose": "hold"
+        "cycle": 0.195,
+        "cueFrom": 0.15
       },
       {
         "title": "Lean",
         "instruction": "Lengthen your spine. Hinge over your front shin and breathe.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.235
       }
-    ],
-    "moving": false
+    ]
   },
   "plow": {
     "name": "Plow pose",
@@ -77,25 +80,28 @@
       {
         "title": "Set up",
         "instruction": "Lie on your back with your arms beside you, palms down.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Lift",
         "instruction": "Bring your legs up together. Keep your head still.",
-        "pose": "start"
+        "cycle": 0.172,
+        "cueFrom": 0.045
       },
       {
         "title": "Roll",
         "instruction": "Slowly roll your hips up and carry your legs overhead. Do not swing.",
-        "pose": "hold"
+        "cycle": 0.324,
+        "cueFrom": 0.226
       },
       {
         "title": "Hold",
         "instruction": "Rest your toes on the floor or a support. Keep weight on your upper back, not your neck. Breathe.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.4
       }
-    ],
-    "moving": false
+    ]
   },
   "hipflexor": {
     "name": "Hip flexor stretch",
@@ -103,20 +109,22 @@
       {
         "title": "Set up",
         "instruction": "Kneel on your right knee under your hip. Place your left knee over your ankle.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Tuck",
         "instruction": "Tuck your tailbone. Gently squeeze your right glute and keep your ribs down.",
-        "pose": "start"
+        "cycle": 0.141,
+        "cueFrom": 0.06
       },
       {
         "title": "Hold",
         "instruction": "Stay tall. Shift your hips slightly forward and breathe.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.23
       }
-    ],
-    "moving": false
+    ]
   },
   "fold": {
     "name": "Hamstring stretch",
@@ -124,20 +132,22 @@
       {
         "title": "Stand",
         "instruction": "Stand with your feet hip-width apart.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Fold",
         "instruction": "Hinge at your hips with a long spine. Keep your knees soft and reach for your shins or the floor.",
-        "pose": "hold"
+        "cycle": 0.272,
+        "cueFrom": 0.09
       },
       {
         "title": "Hold",
         "instruction": "Relax your neck and breathe slowly. Keep a small bend in your knees.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.38
       }
-    ],
-    "moving": false
+    ]
   },
   "elephant": {
     "name": "Elephant walks",
@@ -145,23 +155,21 @@
       {
         "title": "Set up",
         "instruction": "Stand hip-width. Hinge forward and plant your hands on the floor or blocks.",
-        "pose": "start"
+        "cycle": 0.25,
+        "cueFrom": 0.2
       },
       {
         "title": "Bend one knee",
         "instruction": "Keep your hands still. Lift your left heel and bend your left knee. Lengthen your right leg.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.3
       },
       {
         "title": "Switch",
         "instruction": "Lower your left heel as you lift your right heel and bend your right knee. Breathe with each switch.",
-        "pose": "hold"
+        "cycle": 0,
+        "cueFrom": 0
       }
-    ],
-    "moving": true,
-    "reps": [
-      "start",
-      "hold"
     ]
   },
   "catcow": {
@@ -170,23 +178,21 @@
       {
         "title": "Set up",
         "instruction": "Start on hands and knees. Keep your knees and feet hip-width, with the tops of your feet down.",
-        "pose": "setup"
+        "cycle": 0.24,
+        "cueFrom": 0.19
       },
       {
         "title": "Round",
         "instruction": "Exhale. Push the floor away, round your spine, and tuck your chin and tailbone gently.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Arch",
         "instruction": "Inhale. Lift your tailbone, lower your belly, and open your chest. Gaze ahead.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.29
       }
-    ],
-    "moving": true,
-    "reps": [
-      "start",
-      "hold"
     ]
   },
   "shoulderir": {
@@ -195,19 +201,21 @@
       {
         "title": "Stand",
         "instruction": "Stand tall with your shoulders relaxed and down.",
-        "pose": "start"
+        "cycle": 0,
+        "cueFrom": 0
       },
       {
         "title": "Reach back",
         "instruction": "Bend your left elbow. Rest the back of your hand on your sacrum and keep the elbow close.",
-        "pose": "hold"
+        "cycle": 0.24,
+        "cueFrom": 0.105
       },
       {
         "title": "Slide up",
         "instruction": "Slide your hand a little way up your low back. Breathe and stop at a mild pull.",
-        "pose": "hold"
+        "cycle": 0.5,
+        "cueFrom": 0.265
       }
-    ],
-    "moving": false
+    ]
   }
 }

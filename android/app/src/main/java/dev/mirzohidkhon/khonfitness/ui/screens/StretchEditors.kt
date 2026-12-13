@@ -93,7 +93,6 @@ fun RoutineEditorScreen(vm: AppViewModel, nav: NavHostController, id: String) {
     }
 }
 
-/** The stretch library: a search field, each stretch with its sides and length and its pose thumbnail. */
 @Composable
 fun StretchLibraryScreen(vm: AppViewModel, nav: NavHostController) {
     val stretches by vm.stretches.collectAsStateWithLifecycle()
@@ -107,8 +106,7 @@ fun StretchLibraryScreen(vm: AppViewModel, nav: NavHostController) {
             val list = stretches.filter { !it.archived && matchesQuery(it.name, query) }
             GroupedList {
                 list.forEachIndexed { i, st ->
-                    ListRow(st.name, secondary = stretchLine(st), divider = i > 0,
-                        trailing = { Figure(st.figure, Modifier.padding(start = 10.dp).size(36.dp)) }) { nav.navigate(Routes.stretchEditor(st.id)) }
+                    ListRow(st.name, secondary = stretchLine(st), divider = i > 0) { nav.navigate(Routes.stretchEditor(st.id)) }
                 }
                 if (list.isEmpty()) SearchEmpty(query)
             }
@@ -133,7 +131,7 @@ fun StretchEditorScreen(vm: AppViewModel, nav: NavHostController, id: String?) {
     // What the editor opened with, kept once seen even when the row goes: Done writes only the fields changed since
     // ([KhonDao.saveStretchEdits]), which is nothing for a deleted row, and never creates a stretch in edit mode.
     var opened by remember(id) { mutableStateOf(existing) }
-    var draft by remember(id) { mutableStateOf(existing ?: Stretch(newId(), "", figure = "hipflexor")) }
+    var draft by remember(id) { mutableStateOf(existing ?: Stretch(newId(), "")) }
     if (opened == null && existing != null) { opened = existing; draft = existing } // the row loaded after the screen opened
     var figureSheet by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -179,7 +177,7 @@ fun StretchEditorScreen(vm: AppViewModel, nav: NavHostController, id: String?) {
             }
         }
     }
-    if (figureSheet) ChoiceSheet("Guide", Figures.keys.map { Choice(it, Figures.name(it)) },
+    if (figureSheet) ChoiceSheet("Guide", (listOf("") + Figures.keys).map { Choice(it, Figures.name(it)) },
         onPick = { draft = draft.copy(figure = it); figureSheet = false }, onDismiss = { figureSheet = false }, isSelected = { it == draft.figure })
     if (confirmDelete) ConfirmSheet("Delete this stretch?", "It goes from the stretch library for good.", "Delete", { confirmDelete = false }) {
         // Checked again when it runs: a routine may use the stretch by now. A refusal keeps the editor open with the reason.

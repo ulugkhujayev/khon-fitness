@@ -17,8 +17,8 @@ android {
         applicationId = "dev.mirzohidkhon.khonfitness"
         minSdk = 28
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.10.0"
+        versionCode = 34
+        versionName = "0.10.1"
     }
 
     signingConfigs {
@@ -50,7 +50,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     // The app is English only; drop library translations from the APK.
-    androidResources { localeFilters += "en" }
+    androidResources {
+        localeFilters += "en"
+        ignoreAssetsPatterns += "kits"
+    }
     // Robolectric tests run Room and Compose on the JVM.
     testOptions { unitTests.isIncludeAndroidResources = true }
 }

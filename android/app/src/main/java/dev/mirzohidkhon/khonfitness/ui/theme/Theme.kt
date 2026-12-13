@@ -78,10 +78,10 @@ object K {
     /** Secondary text on the player fills and on black: white at 75 percent, 5.9:1 on [WorkFill] (60 percent was 4.4:1). */
     val OnPhaseMuted = Color.White.copy(alpha = 0.75f)
 
-    val Studio = Color(0xFF0D1523)
-    val StudioControl = Color(0xFF1D2B3D)
-    val StudioAccent = Color(0xFF60E8D3)
-    val StudioMuted = Color(0xFFAFBFD2)
+    val Studio = Surface
+    val StudioControl = Surface2
+    val StudioAccent = Accent
+    val StudioMuted = Muted
 }
 
 /**

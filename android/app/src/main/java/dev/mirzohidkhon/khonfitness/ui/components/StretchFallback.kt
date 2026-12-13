@@ -69,6 +69,7 @@ internal fun StretchFallback(
     timeline: StretchTimeline,
     fabric: ByteArray?,
     highlight: Boolean,
+    cycle: Float?,
 ) {
     val assets = LocalContext.current.assets
     val source = remember(assets) { lazy { assets.readStretchSource() } }
@@ -82,10 +83,9 @@ internal fun StretchFallback(
         try {
             val (model, names, clip, skin, stage) = withContext(Dispatchers.IO) {
                 val (model, names, stages) = source.value
-                val productionModel = model?.takeUnless { it.isStandIn }
                 val clip = figure ?: names.firstOrNull()
                 val stage = stages[clip]
-                val skin = if (productionModel != null && clip != null) {
+                val skin = if (model != null && clip != null) {
                     pendingGlow = assets.openIfPresent("stretch_3d/glow/$clip.png") {
                         val options = BitmapFactory.Options().apply {
                             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -96,7 +96,7 @@ internal fun StretchFallback(
                             if (clip == "elephant") StretchGlow.separateLegs(bitmap) else StretchGlow(bitmap)
                         }
                     }
-                    if (stage != null) null else runCatching { StretchSkinBounds.read(productionModel.data, clip) }
+                    if (stage != null) null else runCatching { StretchSkinBounds.read(model, clip) }
                         .onFailure { Log.w("Stretch3dView", "Skin bounds unreadable for $clip; using the fallback camera fit", it) }
                         .getOrNull()
                 } else null
@@ -105,7 +105,7 @@ internal fun StretchFallback(
             val glow = pendingGlow
             pendingGlow = null
             failed = !activeSurface.load(clip.orEmpty(), model, glow, skin, stage)
-            val label = clip?.let { Figures.name(it).takeUnless { name -> name == "No demonstration" } ?: it }
+            val label = clip?.let(Figures::name)
             activeSurface.contentDescription = if (label == null) "3D view. Drag to turn."
             else "3D view of $label. Drag to turn."
             if (!failed) onClipNames?.invoke(names)
@@ -135,7 +135,7 @@ internal fun StretchFallback(
         AndroidView(
             factory = { FilamentSurface(it, timeline).also { view -> surface = view } },
             modifier = Modifier.fillMaxSize(),
-            update = { it.update(mirror, playing, resetSignal, highlight) },
+            update = { it.update(mirror, playing, resetSignal, highlight, cycle) },
             onRelease = { it.release() },
         )
         if (failed || activeSurface?.presented != true) {
@@ -151,7 +151,7 @@ internal fun StretchFallback(
 }
 
 private data class StretchViewSource(
-    val model: StretchModel<ByteBuffer>?,
+    val model: ByteBuffer?,
     val names: List<String>,
     val clip: String?,
     val skin: StretchSkinBounds?,
@@ -159,7 +159,7 @@ private data class StretchViewSource(
 )
 
 private data class StretchSource(
-    val model: StretchModel<ByteBuffer>?,
+    val model: ByteBuffer?,
     val names: List<String>,
     val stages: Map<String, StretchStage>,
 )
@@ -172,12 +172,11 @@ private fun AssetManager.readStretchSource(): StretchSource {
             ByteBuffer.wrap(bytes)
         }
     }
-    val data = model?.takeUnless { it.isStandIn }?.data
-        ?: return StretchSource(model, emptyList(), emptyMap())
-    val stages = runCatching { StretchSkinBounds.stages(data) }
+    if (model == null) return StretchSource(null, emptyList(), emptyMap())
+    val stages = runCatching { StretchSkinBounds.stages(model) }
         .onFailure { Log.w("Stretch3dView", "Reading animation bounds", it) }
         .getOrDefault(emptyMap())
-    return StretchSource(model, runCatching { StretchSkinBounds.clipNames(data) }.getOrDefault(emptyList()), stages)
+    return StretchSource(model, runCatching { StretchSkinBounds.clipNames(model) }.getOrDefault(emptyList()), stages)
 }
 
 private inline fun <T> AssetManager.openIfPresent(path: String, read: (java.io.InputStream) -> T): T? {
@@ -227,7 +226,7 @@ private class FilamentSurface(
 
     suspend fun load(
         figure: String,
-        model: StretchModel<ByteBuffer>?,
+        model: ByteBuffer?,
         glow: StretchGlow?,
         skin: StretchSkinBounds? = null,
         stage: StretchStage? = null,
@@ -271,7 +270,8 @@ private class FilamentSurface(
         invalidateScene()
     }
 
-    fun update(mirror: Boolean, playing: Boolean, resetSignal: Int, highlight: Boolean) {
+    fun update(mirror: Boolean, playing: Boolean, resetSignal: Int, highlight: Boolean, cycle: Float?) {
+        if (timeline.follow(cycle)) invalidateScene()
         if (scene.highlight != highlight) {
             scene.highlight = highlight
             invalidateScene()

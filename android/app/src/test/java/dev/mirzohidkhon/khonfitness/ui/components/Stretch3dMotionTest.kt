@@ -206,13 +206,6 @@ class Stretch3dMotionTest {
     }
 
     @Test
-    fun standInLoopsAtItsOwnDuration() {
-        assertEquals(0.9f, standInPoseSeconds(900_000_000, 2f), 0.0001f)
-        assertEquals(0f, standInPoseSeconds(2_000_000_000, 2f), 0.0001f)
-        assertEquals(0.25f, standInPoseSeconds(4_250_000_000, 2f), 0.0001f)
-    }
-
-    @Test
     fun mirrorChangesOnlyTheXDiagonal() {
         val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
         assertArrayEquals(identity, stretchMirrorTransform(false), 0f)
@@ -224,18 +217,16 @@ class Stretch3dMotionTest {
     fun modelSelectionPrefersTheRealModel() {
         val paths = mutableListOf<String>()
         val model = checkNotNull(selectStretchModel { path -> paths.add(path); "real" })
-        assertFalse(model.isStandIn)
-        assertEquals("real", model.data)
+        assertEquals("real", model)
         assertEquals(listOf("stretch_3d/man.glb"), paths)
     }
 
     @Test
-    fun modelSelectionFallsBackOnlyWhenTheRealModelIsAbsent() {
-        val model = checkNotNull(selectStretchModel { path ->
+    fun missingAthleteNeverPlaysAnUnrelatedClip() {
+        val model = selectStretchModel { path ->
             "fallback".takeIf { path == "stretch_3d/cesium-man.glb" }
-        })
-        assertTrue(model.isStandIn)
-        assertEquals("fallback", model.data)
+        }
+        assertNull(model)
         assertNull(selectStretchModel<String> { null })
     }
 }

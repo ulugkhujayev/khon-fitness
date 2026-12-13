@@ -7,9 +7,10 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Log
+import java.lang.ref.WeakReference
 import java.nio.Buffer
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.ShortBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.tan
@@ -40,7 +41,7 @@ internal class StretchRenderer(
     private var uploadedKit: ByteArray? = null
     private var aspect = 1.0
     private val resolution = StretchResolution()
-    private var loaded: StretchClip? = null
+    private var loaded: WeakReference<StretchClip>? = null
     private val projection = FloatArray(16)
     private val camera = FloatArray(16)
     private val view = FloatArray(16)
@@ -96,17 +97,11 @@ internal class StretchRenderer(
         return Program(id)
     }
 
-    private fun buffer(values: FloatArray, existing: Int = 0): Int {
-        val data = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        data.put(values).rewind()
-        return buffer(GL.GL_ARRAY_BUFFER, values.size * 4, data, existing)
-    }
+    private fun buffer(values: FloatArray, existing: Int = 0): Int =
+        buffer(GL.GL_ARRAY_BUFFER, values.size * Float.SIZE_BYTES, FloatBuffer.wrap(values), existing)
 
-    private fun buffer(values: ShortArray, kind: Int = GL.GL_ELEMENT_ARRAY_BUFFER): Int {
-        val data = ByteBuffer.allocateDirect(values.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
-        data.put(values).rewind()
-        return buffer(kind, values.size * 2, data, 0)
-    }
+    private fun buffer(values: ShortArray, kind: Int = GL.GL_ELEMENT_ARRAY_BUFFER): Int =
+        buffer(kind, values.size * Short.SIZE_BYTES, ShortBuffer.wrap(values), 0)
 
     private fun buffer(kind: Int, bytes: Int, data: Buffer, existing: Int): Int {
         val handle = if (existing != 0) existing else IntArray(1).also { GL.glGenBuffers(1, it, 0) }[0]
@@ -244,7 +239,7 @@ internal class StretchRenderer(
             texture(0, outfit)
             uploadedKit = outfit
         }
-        val switched = loaded !== clip
+        val switched = loaded?.get() !== clip
         if (switched) {
             val allocate = body == 0
             body = buffer(animation.body, body)
@@ -256,7 +251,7 @@ internal class StretchRenderer(
             texture(1, clip.glow)
             texture(2, clip.shade)
             texture(3, clip.light)
-            loaded = clip
+            loaded = WeakReference(clip)
         }
         val orbit = sample.orbit
         val poseTime = animation.stage.timing.pose(sample.elapsed)

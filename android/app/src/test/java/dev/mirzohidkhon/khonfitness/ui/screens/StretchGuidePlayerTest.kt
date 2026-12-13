@@ -71,7 +71,7 @@ class StretchGuidePlayerTest {
     @Test fun rightStepsThenServiceKeepOneSurface() {
         open()
         val timeline = view.timeline
-        for ((label, target) in listOf("Step 2: Lower" to 0f, "Step 1: Set up" to 0f, "Step 3: Rotate" to .5f)) {
+        for ((label, target) in listOf("Step 2: Lower" to .04f, "Step 1: Set up" to 0f, "Step 3: Rotate" to .5f)) {
             compose.onNodeWithContentDescription(label).performClick().assertIsSelected()
             assertEquals(target, view.cycle)
             assertTrue(view.mirror)
@@ -109,6 +109,20 @@ class StretchGuidePlayerTest {
         compose.onNodeWithContentDescription("Play demo").performClick()
         compose.waitForIdle()
         assertTrue(view.playing)
+    }
+
+    @Test fun previewAndRepsUseTheSameCueAtTheSamePose() {
+        open()
+        compose.runOnIdle { view.timeline.follow(.365f) }
+        compose.onNodeWithContentDescription("Step 3: Rotate").assertIsSelected()
+        compose.runOnIdle { cycle = .365f }
+        compose.onNodeWithText("reach your right hand up", substring = true).assertExists()
+        compose.runOnIdle { figure = "needle"; cycle = 0f }
+        compose.onNodeWithText("Start on hands and knees", substring = true).assertExists()
+        compose.runOnIdle { cycle = .5f }
+        compose.onNodeWithText("Rest your right shoulder", substring = true).assertExists()
+        compose.runOnIdle { cycle = .76f }
+        compose.onNodeWithText("Slide your right arm", substring = true).assertExists()
     }
 
     @Test fun movingGuidesFollowTheAuthoredKneesAndSpine() {

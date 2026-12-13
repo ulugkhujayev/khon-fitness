@@ -9,13 +9,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StretchDemoTest {
-    private val guide = StretchDemo("Test",
-        listOf(DemoStep("Set up", "Left leg", "setup"), DemoStep("Move", "Move left", "start"), DemoStep("Hold", "Hold", "hold")),
-        moving = true, reps = listOf("start", "hold"))
-    private val still = guide.copy(moving = false, reps = emptyList())
+    private val guide = StretchDemo("Test", listOf(
+        DemoStep("Set up", "Left leg", 0f, 0f),
+        DemoStep("Move", "Move left", .25f, .1f),
+        DemoStep("Hold", "Hold", .5f, .4f),
+    ))
 
     @Test fun `the preview follows the native clock in both directions`() {
-        assertEquals(listOf(0, 1, 2, 1, 0), listOf(0f, .25f, .5f, .75f, 1f).map { guide.previewStep("wgs", it) })
+        assertEquals(listOf(0, 1, 2, 1, 0), listOf(0f, .25f, .5f, .75f, 1f).map { guide.stepAt(it) })
     }
 
     @Test fun `a selected step fills the line up to its node`() {
@@ -25,11 +26,9 @@ class StretchDemoTest {
         val one = guide.copy(steps = guide.steps.take(1))
         assertEquals(0f, one.stepFill(0), 0f)
     }
-    @Test fun `the instruction follows both halves of a rep and stays at the peak for a hold`() {
-        val cycles = listOf(0f, .24f, .25f, .5f, .75f, .76f)
-        assertEquals(listOf(1, 1, 2, 2, 2, 1), cycles.map { guide.exerciseStep("catcow", it) })
-        assertEquals(listOf(2, 2, 1, 1, 1, 2), cycles.map { guide.exerciseStep("elephant", it) })
-        assertEquals(2, still.exerciseStep("needle", .5f))
+    @Test fun `a cue starts at its boundary on the way in and reverses on the way out`() {
+        assertEquals(listOf(0, 1, 1, 2, 2, 1, 0),
+            listOf(.09f, .1f, .39f, .4f, .5f, .61f, .91f).map(guide::stepAt))
     }
 
     @Test fun `right side reverses instructions without damaging other words`() {

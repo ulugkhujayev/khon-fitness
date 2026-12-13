@@ -75,10 +75,10 @@ fun StretchDemonstration(
         var reset by remember { mutableIntStateOf(0) }
         var playing by rememberSaveable { mutableStateOf(true) }
         var selected by rememberSaveable { mutableStateOf<Int?>(null) }
-        val liveStep by remember(guide, timeline) { derivedStateOf { guide.previewStep(figure, timeline.cycle) } }
+        val liveStep by remember(guide, timeline) { derivedStateOf { guide.stepAt(timeline.cycle) } }
         val preview = exerciseCycle == null
-        val step = if (exerciseCycle != null) guide.exerciseStep(figure, exerciseCycle) else selected ?: liveStep
-        val cycle = exerciseCycle ?: selected?.let { guide.stepCycle(figure, it) }
+        val step = if (exerciseCycle != null) guide.stepAt(exerciseCycle) else selected ?: liveStep
+        val cycle = exerciseCycle ?: selected?.let { guide.steps[it].cycle }
         val instruction = guide.steps[step].instruction.forDemoSide(mirror)
         Layout(modifier = modifier.fillMaxWidth(), content = {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {

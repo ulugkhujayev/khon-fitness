@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -42,7 +41,10 @@ import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.TimerState
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.components.Figures
-import dev.mirzohidkhon.khonfitness.ui.components.ShownDemoPhoto
+import dev.mirzohidkhon.khonfitness.ui.components.LocalStretchViewer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithTag
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import dev.mirzohidkhon.khonfitness.ui.theme.KhonTheme
 import kotlinx.coroutines.Dispatchers
@@ -61,11 +63,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/**
- * Pictures of the stretch player, the editor preview and the stretch list into build/shots-stretch (made by hand
- * first), with a layout check per player picture: the photo panel at least 240 dp high, the instruction above the
- * status and the button, and the button inside the window.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "w360dp-h780dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -102,12 +99,7 @@ class StretchShotsTest {
 
     private fun settle() { repeat(8) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle(); Thread.sleep(10) } }
 
-    private fun shown() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(ShownDemoPhoto)).fetchSemanticsNodes().singleOrNull()
-
-    private fun showing(photo: String) {
-        repeat(300) { if (shown()?.config?.getOrNull(ShownDemoPhoto) == photo) { compose.mainClock.advanceTimeBy(400); settle(); return }; settle() }
-        throw AssertionError("the panel never showed $photo")
-    }
+    private fun shown() = compose.onNodeWithTag("3D panel").fetchSemanticsNode()
 
     private fun until(what: String, ok: () -> Boolean) {
         repeat(300) { if (ok()) return; settle() }
@@ -142,7 +134,11 @@ class StretchShotsTest {
         compose.setContent {
             val d = LocalDensity.current
             val config = Configuration(LocalConfiguration.current).apply { fontScale = scale }
-            CompositionLocalProvider(LocalDensity provides Density(d.density, scale), LocalConfiguration provides config) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(d.density, scale),
+                LocalConfiguration provides config,
+                LocalStretchViewer provides { Box(Modifier.fillMaxSize().testTag("3D panel")) },
+            ) {
                 KhonTheme { Surface(Modifier.fillMaxSize(), color = K.Bg, contentColor = K.Text) { screen() } }
             }
         }
@@ -171,7 +167,7 @@ class StretchShotsTest {
         scrollTo(compose.onAllNodesWithText(label).onFirst())
         shot(name)
         val density = compose.activity.resources.displayMetrics.density
-        val node = shown()!!
+        val node = shown()
         val panel = node.boundsInRoot
         val panelHeight = node.size.height / density
         val text = bounds(instruction)
@@ -183,6 +179,7 @@ class StretchShotsTest {
             "window=${window / density} scroll=${scroll}dp"
         File(dir, "layout.txt").appendText(line + "\n")
         assertTrue(line, panelHeight >= 239.5f && action.bottom <= window)
+        if (name.endsWith("360x640-1_0")) assertEquals(line, 0f, scroll, .5f)
         if (scroll == 0f) assertTrue(line, panel.bottom <= text.top && text.bottom <= action.top)
         else {
             assertEquals(line, 240f, panelHeight, 0.5f)
@@ -204,28 +201,23 @@ class StretchShotsTest {
         val start = "Start left side"
         tap("Pause demo")
         tap("Step 1: Set up")
-        showing("stretch_demos/ninety-start-side.webp")
         shotAndCheck("preview-first-$tag", "Sit tall with both sit bones", start)
         tap("Step 3: Back leg")
-        showing("stretch_demos/ninety-hold-side.webp")
         shotAndCheck("preview-longest-$tag", "Take your right thigh", start)
         tap("Step 4: Lean")
-        showing("stretch_demos/ninety-hold-side.webp")
         shotAndCheck("preview-last-$tag", "Lengthen your spine", start)
-        tap("Change camera angle. View 1 of 2")
-        showing("stretch_demos/ninety-hold-front.webp")
-        shotAndCheck("front-$tag", "Lengthen your spine", start)
+        tap("Reset camera")
+        compose.onNodeWithContentDescription("Step 4: Lean").assertExists()
 
         TimerService.state.value = TimerService.state.value!!.copy(index = 1)
         settle()
         tap("Pause demo")
         tap("Step 3: Back leg")
-        showing("stretch_demos/ninety-hold-side.webp mirrored")
         shotAndCheck("right-$tag", "Take your left thigh", "Start right side")
 
         TimerService.state.value = TimerService.state.value!!.copy(index = 2, remaining = 37.0, awaitingStart = false)
         label = "Plow pose"
-        showing("stretch_demos/plow-hold-side.webp")
+        settle()
         shotAndCheck("exercise-$tag", "Rest your toes", "Pause")
     }
 
@@ -237,7 +229,6 @@ class StretchShotsTest {
     @Test fun editor() {
         content(1f) { StretchEditorScreen(vm, rememberNavController(), "ninety") }
         tap("Pause demo")
-        showing("stretch_demos/ninety-start-side.webp")
         shot("editor-360x780-1_0")
     }
 
@@ -251,7 +242,7 @@ class StretchShotsTest {
     @Test fun list() {
         content(1f) { StretchLibraryScreen(vm, rememberNavController()) }
         until("the list") { compose.onAllNodesWithText("Neck roll").fetchSemanticsNodes().isNotEmpty() }
-        until("every thumbnail") { compose.onAllNodes(SemanticsMatcher.keyIsDefined(ShownDemoPhoto)).fetchSemanticsNodes().size == Figures.keys.size }
+        compose.onNodeWithTag("3D panel").assertDoesNotExist()
         shot("list-360x780-1_0")
     }
 }

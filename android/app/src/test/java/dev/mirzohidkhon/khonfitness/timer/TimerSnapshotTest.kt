@@ -13,6 +13,25 @@ class TimerSnapshotTest {
         Phase(PhaseKind.WORK, 30, 0, side = "Right"),
     ), remaining = 30.0, stretch = true)
 
+    @Test fun restoredSideWaitsAndCountsOnlyTheSkippedPhaseAfterBack() {
+        val sides = listOf("Left", "Right").map { Phase(PhaseKind.WORK, 40, 0, side = it, figure = "needle") }
+        val ready = TimerState("routine:side", "Mobility", sides, remaining = 40.0, stretch = true)
+        val lastSecond = ready.begin().tick(3.0).tick(39.0)
+        val restored = TimerSnapshot(lastSecond, sec(0), 1000L).advancedAt(sec(2), 3000L)
+        assertEquals("Right", restored.phase.side)
+        assertTrue(restored.awaitingStart)
+        assertEquals(40.0, restored.remaining, 0.0)
+        val left = restored.back()
+        assertEquals("Left", left.phase.side)
+        val skipped = left.skip()
+        assertEquals("Right", skipped.phase.side)
+        assertTrue(skipped.awaitingStart)
+        val result = checkNotNull(stretchResult(skipped, java.time.LocalDate.of(2026, 12, 13)))
+        assertEquals(40, result.totalSec)
+        assertEquals(0, result.completed)
+        assertEquals(1, result.skipped)
+    }
+
     @Test fun `a snapshot expires an hour after the timer would have ended`() {
         val snap = TimerSnapshot(cardio(), sec(0))
         assertFalse(snap.expired(sec(1560 + 3600)))

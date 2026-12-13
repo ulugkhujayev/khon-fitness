@@ -1,6 +1,5 @@
 package dev.mirzohidkhon.khonfitness.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,21 +23,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import dev.mirzohidkhon.khonfitness.BuildConfig
 import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.timer.TimerService
+import dev.mirzohidkhon.khonfitness.timer.TimerState
 import dev.mirzohidkhon.khonfitness.timer.Phase
 import dev.mirzohidkhon.khonfitness.timer.PhaseKind
 import dev.mirzohidkhon.khonfitness.timer.mmss
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Icons
-import dev.mirzohidkhon.khonfitness.ui.Routes
 import dev.mirzohidkhon.khonfitness.ui.components.*
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import kotlinx.coroutines.delay
@@ -101,10 +98,8 @@ fun StretchScreen(vm: AppViewModel, nav: NavHostController, routineId: String) {
 
     val st = state?.takeIf { it.stretch && it.sessionId.startsWith("$routineId:") }
     val phase = st?.takeUnless { it.done }?.phase
-    val bg by animateColorAsState(if (st?.active == true) K.WorkFill else K.Bg, label = "bg")
-    BoxWithConstraints(Modifier.fillMaxSize().background(bg)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(K.Bg)) {
         val compact = maxHeight < 680.dp
-        val photoMax = (maxWidth - 32.dp) / DEMO_PHOTO_ASPECT
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Equal 96 dp sides keep the title centered: Stop on the left, Back and Skip on the right.
@@ -118,46 +113,38 @@ fun StretchScreen(vm: AppViewModel, nav: NavHostController, routineId: String) {
                     PlayerButton(Icons.SkipForward, "Skip", enabled = phase != null) { TimerService.send(context, TimerService.ACTION_SKIP) }
                 }
             }
-            if (st != null && phase != null) RoutineProgress(runSegments(st.phases.size, st.index), st.index, playerProgress(st), Modifier.padding(top = 10.dp))
-            // The photo takes the height the rest leaves, so all of it shows; only below its minimum does the column scroll.
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp).atLeast(maxHeight - 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (st != null && phase != null) RoutineProgress(runSegments(st.phases.size, st.index), st.index, playerProgress(st), Modifier.padding(top = if (compact) 4.dp else 10.dp))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = if (compact) 4.dp else 10.dp)) {
                 if (phase != null) {
-                    Text(phase.label, color = Color.White, style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    Text(sideLine(phase), color = K.OnPhaseMuted, style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(top = 8.dp))
-                    val motion = if (phase.reps > 0) {
-                        val cycle = ((phase.seconds - st.remaining) / (phase.seconds.toDouble() / phase.reps)) % 1.0
-                        (if (cycle < .5) cycle * 2 else (1 - cycle) * 2).toFloat()
-                    } else 1f
-                    key(st.sessionId, st.index) {
-                        StretchDemonstration(phase.figure, mirror = phase.side == "Right",
-                            preview = st.awaitingStart, exerciseProgress = if (phase.reps > 0) motion else null,
-                            maxPanelHeight = photoMax, modifier = Modifier.weight(1f, fill = false).fillMaxWidth().padding(top = 12.dp), onPhase = true)
+                    key(st.sessionId, st.index, phase.figure, phase.side) {
+                        StretchDemonstration(
+                            phase.figure, mirror = phase.side == "Right", title = phase.label, subtitle = sideLine(phase),
+                            exerciseCycle = st.stretchCycle(), availableHeight = maxHeight,
+                            fallbackCue = stretches.find { it.id == phase.stretchId }?.cue.orEmpty(),
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        )
                     }
-                    // A ready screen has no status line: its length is in the line under the name, the button says what comes.
-                    playerStatus(st, phase)?.let { status ->
-                        Text(status, color = K.OnPhaseMuted, style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
-                    }
-                    if (!st.awaitingStart) Text(if (st.preparing) kotlin.math.ceil(st.preparation).toInt().toString() else mmss(st.remaining),
-                        color = Color.White, style = TextStyle(fontFamily = MaterialTheme.typography.headlineLarge.fontFamily,
-                            fontSize = if (compact) 72.sp else 88.sp, fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 } else {
-                    Text(if (routine == null) "Loading routine" else "No stretches to play", color = Color.White)
+                    Text(if (routine == null) "Loading routine" else "No stretches to play",
+                        color = K.Text, modifier = Modifier.align(Alignment.Center))
                 }
             }
-            }
             if (st != null && phase != null) {
+                playerStatus(st, phase)?.let { status ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
+                        Text(status, color = K.OnPhaseMuted, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        Text(if (st.preparing) kotlin.math.ceil(st.preparation).toInt().toString() else mmss(st.remaining),
+                            color = K.Text, style = TextStyle(fontFamily = MaterialTheme.typography.headlineLarge.fontFamily,
+                                fontSize = if (compact) 46.sp else 60.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"))
+                    }
+                }
                 val action = when { st.awaitingStart -> TimerService.ACTION_BEGIN; st.paused -> TimerService.ACTION_RESUME; else -> TimerService.ACTION_PAUSE }
                 val label = playerAction(st, phase)
                 Button(onClick = { TimerService.send(context, action) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = K.Accent, contentColor = K.AccentInk),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)) {
                     Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                 }
@@ -165,7 +152,7 @@ fun StretchScreen(vm: AppViewModel, nav: NavHostController, routineId: String) {
                     TimerService.state.value = TimerService.state.value?.let { it.copy(speed = if (it.speed > 1) 1.0 else 20.0) }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            if (!compact || !BuildConfig.DEBUG) Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -179,9 +166,9 @@ private fun PlayerTextButton(text: String, modifier: Modifier, enabled: Boolean 
     }
 }
 
-/** At least [height] high, or as high as the content's minimum when that is more; weighted children share the rest. */
-private fun Modifier.atLeast(height: Dp) = layout { measurable, constraints ->
-    val fixed = maxOf(height.roundToPx(), measurable.minIntrinsicHeight(constraints.maxWidth))
-    val placeable = measurable.measure(constraints.copy(minHeight = fixed, maxHeight = fixed))
-    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+internal fun TimerState.stretchCycle(): Float? = when {
+    awaitingStart -> null
+    phase.reps <= 0 -> .5f
+    preparing || phase.seconds <= 0 -> 0f
+    else -> (((phase.seconds - remaining).coerceAtLeast(0.0) * phase.reps / phase.seconds) % 1.0).toFloat()
 }

@@ -23,8 +23,8 @@ void main() {
     float edgeRoll = 1.0 - smoothstep(.0,.009,border);
     float stripe = 1.0 - smoothstep(.0004,.0015,abs(border-.018));
     float ribs = .008 * sin(uv.y*2560.) * (1.-smoothstep(.0003,.0025,fwidth(uv.y)));
-    vec3 mat = mix(vec3(.145,.188,.228),vec3(.302,.350,.377),.51+.39*side*(1.-2.*uv.x));
-    mat += ribs + .022*stripe - .031*edgeRoll;
+    vec3 mat = mix(vec3(.106,.106,.114),vec3(.265,.265,.276),.51+.39*side*(1.-2.*uv.x));
+    mat += ribs + vec3(.36,.20,.02)*stripe - .031*edgeRoll;
     mat *= (.54+.46*top)*(1.-occlusion);
     pixel = vec4(mat,1.);
 }

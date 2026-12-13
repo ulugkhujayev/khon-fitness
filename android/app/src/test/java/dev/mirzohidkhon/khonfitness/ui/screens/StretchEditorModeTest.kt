@@ -6,7 +6,11 @@ import android.content.ContextWrapper
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -56,10 +60,6 @@ class StretchEditorModeTest {
 
     private fun stretches() = runBlocking(Dispatchers.IO) { dao.stretchesOnce() }
 
-    /**
-     * Opens the editor with the clock held: a blank editor shows the hip flexor guide, which plays without end, so
-     * frames run only when the test asks for them ([frame], [until]).
-     */
     private fun openEditor(id: String?) {
         compose.mainClock.autoAdvance = false
         compose.setContent { KhonTheme { StretchEditorScreen(vm, rememberNavController(), id) } }
@@ -111,6 +111,56 @@ class StretchEditorModeTest {
         typeName("Typed")
         done()
         assertEquals(listOf("Typed"), stretches().map { it.name })
+        assertEquals("", stretches().single().figure)
+    }
+
+    private fun choose(name: String) {
+        compose.onNodeWithText("Guide").performSemanticsAction(SemanticsActions.OnClick)
+        until { shows(name) }
+        compose.onNodeWithText(name).performSemanticsAction(SemanticsActions.OnClick)
+        frame()
+    }
+
+    @Test fun `choosing a guide and leaving the editor keeps the original key`() {
+        io { dao.upsertStretches(listOf(Stretch("a", "Custom"))) }
+        openEditor("a")
+        until { shows("Delete stretch") }
+        choose("World's greatest stretch")
+        until { compose.onAllNodesWithContentDescription("Step 3: Rotate").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Stretches").performClick()
+        frame()
+        assertEquals("", stretches().single().figure)
+    }
+
+    @Test fun `Done assigns a guide to a custom stretch`() {
+        io { dao.upsertStretches(listOf(Stretch("a", "Custom"))) }
+        openEditor("a")
+        until { shows("Delete stretch") }
+        choose("World's greatest stretch")
+        until { compose.onAllNodesWithContentDescription("Step 3: Rotate").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("", stretches().single().figure)
+        compose.onNodeWithText("Done").performClick()
+        until { stretches().single().figure == "wgs" }
+    }
+
+    @Test fun `Done removes a guide from a custom stretch`() {
+        io { dao.upsertStretches(listOf(Stretch("a", "Custom", figure = "wgs"))) }
+        openEditor("a")
+        until { compose.onAllNodesWithContentDescription("Step 3: Rotate").fetchSemanticsNodes().isNotEmpty() }
+        choose("No guide")
+        until { shows("No demonstration for this stretch") }
+        assertEquals("wgs", stretches().single().figure)
+        compose.onNodeWithText("Done").performClick()
+        until { stretches().single().figure == "" }
+    }
+
+    @Test fun `renaming preserves an unknown saved key`() {
+        io { dao.upsertStretches(listOf(Stretch("a", "Custom", figure = "older"))) }
+        openEditor("a")
+        until { shows("Delete stretch") }
+        typeName("Typed")
+        done()
+        assertEquals(Stretch("a", "Typed", figure = "older"), stretches().single())
     }
 
     @Test fun `an edit keeps the fields an import changed meanwhile`() {

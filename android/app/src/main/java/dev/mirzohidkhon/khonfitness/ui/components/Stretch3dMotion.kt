@@ -114,9 +114,6 @@ internal class StretchPlaybackClock {
     }
 }
 
-internal fun standInPoseSeconds(elapsedNanos: Long, duration: Float): Float =
-    ((elapsedNanos / 1_000_000_000.0) % duration).toFloat()
-
 internal fun stretchMirrorTransform(mirror: Boolean) = floatArrayOf(
     if (mirror) -1f else 1f, 0f, 0f, 0f,
     0f, 1f, 0f, 0f,
@@ -124,13 +121,7 @@ internal fun stretchMirrorTransform(mirror: Boolean) = floatArrayOf(
     0f, 0f, 0f, 1f,
 )
 
-internal data class StretchModel<T>(val data: T, val isStandIn: Boolean)
-
-internal fun <T> selectStretchModel(read: (String) -> T?): StretchModel<T>? {
-    read("stretch_3d/man.glb")?.let { return StretchModel(it, isStandIn = false) }
-    return read("stretch_3d/cesium-man.glb")?.let { StretchModel(it, isStandIn = true) }
-}
-
+internal fun <T> selectStretchModel(read: (String) -> T?): T? = read("stretch_3d/man.glb")
 
 internal const val STRETCH_TURN_DEGREES_PER_WIDTH = 180.0
 internal const val STRETCH_GLIDE_NANOS = 600_000_000L

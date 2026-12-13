@@ -1,8 +1,5 @@
 package dev.mirzohidkhon.khonfitness.ui.components
 
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-
 /** Stable figure keys used by saved stretches and backups. */
 object Figures {
     private val names = linkedMapOf(
@@ -11,11 +8,5 @@ object Figures {
         "shoulderir" to "Shoulder internal rotation", "catcow" to "Cat cow", "plow" to "Plow pose",
     )
     val keys: List<String> get() = names.keys.toList()
-    fun name(key: String): String = names[key] ?: "No demonstration"
-}
-
-/** Library thumbnail. Full demonstrations use StretchDemonstration. */
-@Composable
-fun Figure(figure: String, modifier: Modifier = Modifier, mirror: Boolean = false) {
-    DemoPoster(figure, modifier, mirror)
+    fun name(key: String): String = names[key] ?: if (key.isEmpty()) "No guide" else "Unavailable guide"
 }

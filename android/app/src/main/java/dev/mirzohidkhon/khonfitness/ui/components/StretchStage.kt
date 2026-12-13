@@ -125,6 +125,14 @@ internal class StretchTiming(phasesMs: IntArray, private val keys: IntArray) {
         require((1..keys.lastIndex).all { keys[it - 1] < keys[it] })
     }
 
+    private val peak = keys[keys.lastIndex / 2] / 10_000f
+
+    fun progressAtCycle(cycle: Float): Float =
+        if (cycle <= .5f) cycle * 2 * peak else peak + (cycle * 2 - 1) * (1 - peak)
+
+    fun cycleAtProgress(progress: Float): Float =
+        if (progress <= peak) .5f * progress / peak else .5f + .5f * (progress - peak) / (1 - peak)
+
     fun progress(nanos: Long): Float = (nanos % periodNanos).toFloat() / periodNanos
 
     fun pose(nanos: Long): Float {

@@ -1,7 +1,5 @@
 package dev.mirzohidkhon.khonfitness
 
-import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,10 +13,6 @@ import dev.mirzohidkhon.khonfitness.ui.components.Figures
 import dev.mirzohidkhon.khonfitness.ui.screens.Stretch3dScreen
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import dev.mirzohidkhon.khonfitness.ui.theme.KhonTheme
-
-internal fun Context.openStretch3d(figure: String? = null, mirror: Boolean = false) {
-    startActivity(Intent(this, Stretch3dActivity::class.java).putExtra("figure", figure).putExtra("mirror", mirror))
-}
 
 class Stretch3dActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -5,6 +5,8 @@ allprojects {
         }
         androidComponents.finalizeDsl { dsl ->
             def preview = new File(rootProject.projectDir, "../tools/stretch-3d/preview")
+            dsl.androidResources.ignoreAssetsPatterns.remove("kits")
+            dsl.sourceSets.getByName("main").java.srcDir(new File(preview, "java"))
             def build = dsl.buildTypes.getByName("debug")
             dsl.defaultConfig.ndk.abiFilters.add("arm64-v8a")
             build.applicationIdSuffix = ".stretchpreview"

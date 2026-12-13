@@ -4,8 +4,10 @@ import android.app.Application
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -38,10 +40,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/**
- * The demonstration on the player's ready screen (contract row 21): play, pause, change view and a step tap never
- * send the timer an action, so the run clock does not start, and nothing is written.
- */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class StretchDemoClockTest {
@@ -79,6 +77,46 @@ class StretchDemoClockTest {
     /** Every service intent the screen sent since the last call. */
     private fun sent(): List<String?> = generateSequence { shadowApp.nextStartedService }.map { it.action }.toList()
 
+    @Test fun `right side steps change the instruction with one inline viewer`() {
+        val phase = Phase(PhaseKind.WORK, 20, 0, label = "Lunge", side = "Right", figure = "wgs", reps = 4)
+        TimerService.state.value = TimerState("r:run", "Daily", listOf(phase), remaining = 20.0, stretch = true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { KhonTheme { StretchScreen(vm, rememberNavController(), "r") } }
+        for ((step, cue) in listOf(
+            "Step 2: Lower" to "Plant your left hand",
+            "Step 1: Set up" to "Step your right foot",
+            "Step 3: Rotate" to "reach your right hand up",
+        )) {
+            tap(step)
+            compose.onNodeWithContentDescription(step).assertIsSelected()
+            compose.onNodeWithText(cue, substring = true).assertExists()
+            compose.onNodeWithContentDescription("Reset camera").assertExists()
+            compose.onNodeWithContentDescription("Play demo").assertExists()
+        }
+    }
+
+    @Test fun `custom stretch keeps its saved cue and timer without a guide`() {
+        val stretch = Stretch("a", "Custom", cue = "Keep your shoulders level")
+        io { dao.upsertStretches(listOf(stretch)) }
+        val phase = Phase(PhaseKind.WORK, 45, 0, label = stretch.name, stretchId = stretch.id)
+        val ready = TimerState("r:run", "Daily", listOf(phase), remaining = 45.0, stretch = true)
+        TimerService.state.value = ready
+        compose.mainClock.autoAdvance = false
+        compose.setContent { KhonTheme { StretchScreen(vm, rememberNavController(), "r") } }
+        until { compose.onAllNodesWithText(stretch.cue).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Reset camera").assertDoesNotExist()
+        compose.onNodeWithText("Start stretch").performClick()
+        frame()
+        assertEquals(listOf(TimerService.ACTION_BEGIN), sent())
+        TimerService.state.value = ready.begin().tick(5.0)
+        frame()
+        compose.onNodeWithText("0:43").assertExists()
+        compose.onNodeWithText(stretch.cue).assertExists()
+        compose.onNodeWithText("Pause").performClick()
+        frame()
+        assertEquals(listOf(TimerService.ACTION_PAUSE), sent())
+    }
+
     @Test fun `demo controls on the ready screen never start the run or write`() {
         io {
             dao.upsertStretches(listOf(Stretch("hip", "Hip flexor", sided = true, figure = "hipflexor")))
@@ -97,7 +135,8 @@ class StretchDemoClockTest {
         tap("Pause demo")
         tap("Step 2: Tuck")
         tap("Play demo")
-        tap("Change camera angle. View 1 of 2")
+        compose.onNodeWithContentDescription("View in 3D").assertDoesNotExist()
+        tap("Reset camera")
         repeat(30) { frame() }
 
         assertEquals(emptyList<String?>(), sent())

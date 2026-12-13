@@ -25,7 +25,7 @@ there is no progress to look at.
 2. Cardio: cardio exercises, modalities, interval timer, manual entry,
    Health Connect import.
 3. Stretching and eating window (0.4): a daily stretch routine on Today
-   with a full-screen player and studio photos of each stretch; an eating window
+   with a full-screen 3D player, and an eating window
    with fixed daily hours, open-early and close-late taps, reminders, and a
    small widget that shows open or closed. Task list: docs/TASKS-0.4.md.
 
@@ -900,18 +900,13 @@ REQUEST_INSTALL_PACKAGES.
 
 ## Stretching (phase 3)
 
-Stretching is a daily routine, not a plan item. Today shows one row: the
-active routine and its length, the line green with a check when done today. Tap opens a ready screen with an automatically playing photo demonstration, stretch name, side, and
-Start button. Start gives a three-second preparation countdown before work.
-Each stretch has a start photo and a hold photo (Cat cow also a setup
-photo), shot from the side and from the front. Numbered steps each show
-one of them, and Change view switches between the side and the front.
-Demo playback is independent of the exercise clock.
-Before Start and in the editor, **3D** opens the selected guide on the
-current side. The photo demonstration waits until the viewer closes.
-The timed stretch keeps its photos and instructions. Settings opens
-the same viewer with a choice of nine stretches. All motion data and
-images ship in the app.
+Today shows the active stretch routine and its duration. A green check
+marks a routine completed today. Tap the routine to see the first stretch,
+its side and a moving 3D guide. Preview playback leaves the exercise
+clock at zero. Tap Start to begin a three-second countdown.
+The same viewer stays on screen during preparation, exercise and pauses.
+Drag to turn the model, pinch to zoom or double-tap to reset the view.
+The app stores the nine animations and their instructions locally.
 Each stretch and side change waits for the user to start the next one.
 Skip moves to the next stretch or side; Back returns to the one before
 with its timer reset, waiting for Start, and takes back its done or
@@ -922,7 +917,9 @@ the screen under it. The routine's length reads "9 stretches · 10 min"
 Held poses stay still; repeated movements follow the timer and freeze on pause. Same audio engine and lock-screen
 notification as the interval timer. The end writes a session and returns to
 Today. Plan lists the routines (one active) and has a Stretches row in its Library: a stretch
-library with 3D thumbnails and step guides. Custom stretches pick a guide from the set.
+library. The editor uses the same 3D guide as the routine. New custom
+stretches start without a guide. Choose a matching movement to add one.
+A missing guide leaves the timer controls available.
 
 Routines and their rows sort by sortOrder, then id. A new routine goes after
 the highest sortOrder. Turning a routine on makes it the only active one;

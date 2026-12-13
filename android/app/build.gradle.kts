@@ -64,6 +64,8 @@ android {
 // -PtestTimeoutSeconds=<n> shortens it.
 val testTaskTimeout: Duration = Duration.ofSeconds((findProperty("testTimeoutSeconds") as String?)?.toLong() ?: 600)
 tasks.withType<Test>().configureEach {
+    maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
+    forkEvery = 100
     jvmArgs(
         "-XX:+UnlockDiagnosticVMOptions", "-XX:+SafepointTimeout", "-XX:SafepointTimeoutDelay=30000",
         "-XX:+AbortVMOnSafepointTimeout", "-XX:ErrorFile=${layout.buildDirectory.get().asFile}/hs_err_%p.log",

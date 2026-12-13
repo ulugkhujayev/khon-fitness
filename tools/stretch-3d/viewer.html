@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Khon Stretches</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground);font:14px/1.4 var(--font-sans,system-ui)}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,33%);gap:18px;max-width:935px;margin:auto;align-items:start}
+section,aside{min-width:0}
+button,select{border:0;font:inherit;background:transparent;color:inherit;cursor:pointer}
+button,select,input{touch-action:manipulation}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;border-radius:var(--radius);padding:0 9px;font-weight:540}
+button:hover{background:var(--secondary)}
+button[aria-pressed="true"]{background:var(--accent);color:var(--accent-foreground)}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+#pick{display:none;min-width:0}
+#stage{position:relative;aspect-ratio:864/984;background:#0d1523;border-radius:var(--radius);overflow:hidden;isolation:isolate}
+#stage canvas,#stage img{display:block;position:absolute;inset:0;width:100%;height:auto;touch-action:none}
+#poster{z-index:1}
+#stage canvas{cursor:grab}
+#stage canvas:active{cursor:grabbing}
+#stage canvas:focus-visible{outline-offset:-3px}
+#status{position:absolute;left:50%;top:12px;transform:translateX(-50%);font-size:12px;background:#101a28db;padding:5px 11px;border-radius:16px;color:#d2efe8;white-space:nowrap;pointer-events:none;z-index:2}
+#status:empty{display:none}
+#views{display:flex;gap:2px;align-items:center;justify-content:center;margin-top:8px}
+#views button{flex:1;font-size:12px;height:31px;padding:0 4px}
+#views svg{width:15px}
+.seek,.controls,.options,.colors{display:flex;align-items:center;gap:6px}
+.seek{gap:12px;margin:9px 2px 5px}
+input[type=range]{flex:1;margin:0;min-width:0;height:24px;accent-color:var(--ring);cursor:pointer}
+output{min-width:70px;text-align:right;font:12px var(--font-mono,monospace);color:var(--muted-foreground)}
+.controls{gap:4px}
+.controls button{height:40px;min-width:34px;white-space:nowrap;font-size:13px}
+.controls #play{height:42px;width:42px;border-radius:50%;padding:0;background:var(--foreground);color:var(--background)}
+#play svg{fill:currentColor;stroke:none}
+#speed{margin-left:auto;font-variant-numeric:tabular-nums}
+#titles{display:grid;gap:3px}
+#titles button{height:auto;justify-content:flex-start;min-height:41px;padding:7px 10px;text-align:left;font-size:13px;gap:11px}
+#titles small{color:var(--muted-foreground);font:12px var(--font-mono,monospace)}
+#titles [aria-pressed=true] small{color:inherit}
+.options{border-top:1px solid var(--border);padding-top:14px;margin-top:14px;justify-content:space-between}
+.colors{gap:3px}
+.colors button{background:transparent;border-radius:50%;width:31px;height:31px;padding:3px;border:2px solid transparent}
+.colors button[aria-pressed=true]{border-color:var(--foreground)}
+.colors button:after{content:"";display:block;background:var(--color);width:100%;height:100%;border-radius:50%}
+#muscles{font-size:12px;border:1px solid var(--border);border-radius:24px;height:32px}
+#muscles:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted-foreground)}
+#muscles[aria-pressed=true]:before{background:#ffac50}
+p{font-size:12px;line-height:1.6;color:var(--muted-foreground);margin:12px 0 0}
+@media(max-width:625px) {
+ main{grid-template-columns:1fr;gap:9px}
+ #pick{display:block;width:100%;font-weight:600;font-size:15px;border:1px solid var(--border);border-radius:var(--radius);padding:9px}
+ #titles{display:none}
+ .options{padding:0;border:none;margin:0}
+ .colors{gap:7px}
+ .colors button{height:35px;width:35px}
+ .controls button{padding:0 6px;min-width:32px;font-size:12px}
+ p{margin-top:6px}
+}
+@media(max-width:355px){#mirror span{display:none}.controls{gap:1px}}
+</style>
+</head>
+<body>
+<main>
+<select id="pick" aria-label="Choose stretch"></select>
+<section aria-label="Player">
+<div id="stage"><img id="poster" width="864" height="984" src="POSTER_URL" alt="Hip flexor stretch"><div id="status" role="status"></div></div>
+<div class="seek"><input id="seek" aria-label="Stretch progress" type="range" min="0" max="10000" value="4900"><output id="time">3.3 / 6.7 s</output></div>
+<div class="controls">
+<button id="previous" title="Previous stretch" aria-label="Previous stretch"><svg viewBox="0 0 24 24"><path d="M6 5v14m13-13L9 12l10 6Z"/></svg></button>
+<button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M6 3L21 12 6 21Z"/></svg></button>
+<button id="next" title="Next stretch" aria-label="Next stretch"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 6l10 6-10 6Z"/></svg></button>
+<button id="speed" title="Change playback speed">1×</button>
+<button id="mirror" aria-pressed="false" aria-label="Mirror"><svg viewBox="0 0 24 24"><path d="M12 3v3m0 4v4m0 4v3M8 6 2 18h6Zm8 0 6 12h-6Z"/></svg><span>Mirror</span></button>
+<button id="reset" title="Reset view" aria-label="Reset view"><svg viewBox="0 0 24 24"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>
+</div>
+<div id="views" aria-label="Camera">
+<button data-angle="0">Front</button><button data-angle="90">Side</button><button data-angle="180">Back</button>
+<button id="out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/></svg></button>
+<button id="in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></button>
+</div>
+</section>
+<aside>
+<nav id="titles" aria-label="Choose stretch"></nav>
+<div class="options">
+<div class="colors" role="group" aria-label="T-shirt color">
+<button data-kit="lagoon" aria-label="Stone shirt" style="--color:#d5d9d6" aria-pressed="true"></button>
+<button data-kit="ember" aria-label="Clay shirt" style="--color:#c9694a" aria-pressed="false"></button>
+<button data-kit="iris" aria-label="Pine shirt" style="--color:#508370" aria-pressed="false"></button>
+</div>
+<button id="muscles" aria-pressed="false">Muscles</button>
+</div>
+<p>Drag to rotate. Pinch or scroll to zoom.</p>
+</aside>
+</main>
+<script type="application/json" id="assets">VIEWER_DATA</script>
+<script>VIEWER_SCRIPT</script>
+</body>
+</html>

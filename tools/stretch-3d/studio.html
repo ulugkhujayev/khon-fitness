@@ -1,0 +1,164 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;background:black}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+const scene = new T.Scene();
+scene.background = new T.Color(0x263049);
+const renderer = new T.WebGLRenderer({antialias:true, preserveDrawingBuffer:true, powerPreference:'high-performance'});
+renderer.setSize(720,820);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.VSMShadowMap;
+renderer.toneMapping = T.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1;
+renderer.outputColorSpace = T.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const camera = new T.PerspectiveCamera(22,720/820,.04,30);
+const composer=new EffectComposer(renderer,new T.WebGLRenderTarget(720,820,{type:T.HalfFloatType,samples:4}));
+composer.addPass(new RenderPass(scene,camera));
+const ao=new GTAOPass(scene,camera,720,820);
+ao.updateGtaoMaterial({radius:.19,thickness:.075,distanceExponent:1.4,samples:16});
+ao.updatePdMaterial({radius:5,samples:12});
+ao.blendIntensity=.30;
+composer.addPass(ao);
+composer.addPass(new OutputPass());
+const studio=new T.Scene();
+for(const [x,y,z,w,h,energy] of [[-2.4,3.2,2.7,2.6,3.0,4.1],[2.2,1.4,2.5,.9,2.6,1.5],[1.0,2.7,-2.8,1.2,3.2,2.5],[-.45,.72,3.4,.38,.48,6.6]]) {
+    const panel=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(energy,energy,energy)}));
+    panel.position.set(x,y,z);panel.lookAt(0,0,0);studio.add(panel);
+}
+const pmrem=new T.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(studio,.025,.04,15).texture;
+scene.environmentIntensity=.72;
+pmrem.dispose();
+const asset = await new GLTFLoader().loadAsync('/man.glb');
+scene.add(asset.scene);
+asset.scene.traverse(o => {
+    if (o.isMesh) {
+        o.castShadow = o.name !== 'mat';
+        o.receiveShadow = o.name === 'mat';
+        o.frustumCulled = false;
+    }
+});
+const mixer = new T.AnimationMixer(asset.scene);
+let act = mixer.clipAction(asset.animations[0]);
+act.setLoop(T.LoopOnce,1);
+act.clampWhenFinished = true;
+act.play();
+let stretch='hipflexor';
+window.selectClip=async key=>{
+    mixer.stopAllAction();
+    man.material.emissiveIntensity=1;
+    stretch=key;
+    act=mixer.clipAction(T.AnimationClip.findByName(asset.animations,key));
+    act.setLoop(T.LoopOnce,1);
+    act.clampWhenFinished=true;
+
+    const texture=await new T.TextureLoader().loadAsync('/glow/'+key+'.png');
+    texture.flipY=false;
+    texture.channel=1;
+    texture.colorSpace=T.SRGBColorSpace;
+    asset.scene.traverse(o=>{
+        if(o.isMesh && o.material.emissiveMap) {
+            o.material.emissiveMap=texture;
+            o.material.onBeforeCompile=shader=>{
+                shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
+                    `#include <color_fragment>
+                     float muscle = texture2D(emissiveMap, vEmissiveMapUv).r;
+                     diffuseColor.rgb *= 1.0 - 0.92 * smoothstep(0.0, 0.42, muscle);`);
+            };
+            o.material.needsUpdate=true;
+        }
+    });
+};
+function light(x,y,z,intensity,shadow=false) {
+    const lamp = new T.DirectionalLight(0xffffff,intensity);
+    lamp.position.set(x,y,z);
+    lamp.target.position.set(0,.75,0);
+    scene.add(lamp,lamp.target);
+    if (shadow) {
+        lamp.castShadow = true;
+        Object.assign(lamp.shadow.camera,{near:.1,far:9,left:-1.45,right:1.45,top:1.55,bottom:-1.55});
+        lamp.shadow.mapSize.set(2048,2048);
+        lamp.shadow.radius = 5.5;
+        lamp.shadow.blurSamples = 12;
+        lamp.shadow.normalBias = .0018;
+        lamp.shadow.bias = -.00064;
+    }
+}
+light(-2.2,3.85,2.4,1.49,true);
+light(2.4,1.65,2.1,.67);
+light(0,-1.4,1.25,.72);
+light(.95,2.85,-2.2,1.85);
+scene.add(new T.HemisphereLight(0xffffff,0xbdbdbd,.94));
+
+const man=asset.scene.getObjectByName('Sports_Male_01');
+const skull=asset.scene.getObjectByName('Bip01_Head');
+const mat=asset.scene.getObjectByName('mat');
+let points;
+function setPose(t) {
+    act.reset().play();
+    mixer.setTime(t);
+    asset.scene.updateMatrixWorld(true);
+    readPoints();
+}
+function readPoints() {
+    points = Array.from({length:man.geometry.attributes.position.count},(_,i)=>
+        man.getVertexPosition(i,new T.Vector3()).applyMatrix4(man.matrixWorld));
+}
+window.setRest=()=>{
+    mixer.stopAllAction();
+    man.morphTargetInfluences.fill(0);
+    man.material.emissiveIntensity=0;
+    asset.scene.updateMatrixWorld(true);
+    readPoints();
+};
+window.setPose=setPose;
+window.picture=(yaw,pitch,head,local,h=800)=>{
+    let a=T.MathUtils.degToRad(yaw), e=T.MathUtils.degToRad(pitch);
+    const dir=new T.Vector3(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e));
+    let up=new T.Vector3(0,1,0);
+    let center=new T.Vector3(), width,height;
+    if(head) {
+        const q=skull.getWorldQuaternion(new T.Quaternion());
+        skull.getWorldPosition(center);
+        center.add(new T.Vector3(0,.067,.039).applyQuaternion(q));
+        if(local) { dir.applyQuaternion(q); up.applyQuaternion(q); }
+        width=.34; height=.34;
+    } else {
+        const right=new T.Vector3().crossVectors(up,dir).normalize();
+        up=new T.Vector3().crossVectors(dir,right).normalize();
+        const bounds=new T.Box3();
+        const v=new T.Vector3();
+        for(const pt of points) bounds.expandByPoint(v.set(right.dot(pt),up.dot(pt),dir.dot(pt)));
+        const mid=bounds.getCenter(v);
+        center.addScaledVector(right,mid.x).addScaledVector(up,mid.y).addScaledVector(dir,mid.z);
+        const sz=bounds.getSize(new T.Vector3());
+        width=sz.x*1.09; height=sz.y*1.09;
+    }
+    const w=Math.ceil(h*width/height);
+    const distance=20;
+    camera.fov=T.MathUtils.radToDeg(2*Math.atan(height/2/distance));
+    camera.aspect=w/h;camera.up.copy(up); camera.near=.04;camera.far=30;
+    camera.position.copy(center).addScaledVector(dir,distance);
+    camera.lookAt(center);camera.updateProjectionMatrix();
+    renderer.setSize(w,h); composer.setSize(w,h);
+    mat.visible=!head && camera.position.y>0;
+    composer.render();
+    return renderer.domElement.toDataURL('image/png').split(',')[1];
+};
+window.stretchRig = {T, asset, man, mat, skull, mixer, seek(t) {
+    act.reset().play();
+    mixer.setTime(t);
+    asset.scene.updateMatrixWorld(true);
+}};
+window.studioReady=true;
+</script>

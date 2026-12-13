@@ -13,6 +13,9 @@ What it does now:
   time.
 - History calendar, bodyweight chart, estimated 1RM chart per exercise.
 - Exercise library with muscle groups, archive, merge, notes.
+- Nine offline 3D stretch guides. Tap **3D** on a stretch photo before
+  starting the timer or while editing a stretch. Open **Settings → 3D
+  stretches** to browse the full set.
 - JSON export and import.
 - Check for update from Settings: downloads the latest release APK from
   this repo and installs it over the old build.

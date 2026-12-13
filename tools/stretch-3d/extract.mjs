@@ -1,0 +1,22 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const work = path.resolve(process.env.STRETCH_DEPS || new URL('./work', import.meta.url).pathname);
+const require = createRequire(path.join(work, 'package.json'));
+const { FBXLoader } = await import(pathToFileURL(require.resolve('three/addons/loaders/FBXLoader.js')));
+const { Vector3 } = require('three');
+globalThis.window = { URL };
+globalThis.document = { createElementNS: () => ({ addEventListener() {}, removeEventListener() {} }) };
+const file = fs.readFileSync(process.argv[2]);
+const scene = new FBXLoader().parse(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
+scene.updateMatrixWorld(true);
+let mesh;
+scene.traverse(o => { if (o.isSkinnedMesh) { if (mesh) throw Error('Multiple meshes'); mesh = o; } });
+const bones = mesh.skeleton.bones;
+const skeleton = bones.map(b => ({name:b.name, parent:bones.indexOf(b.parent), position:b.getWorldPosition(new Vector3()).toArray()}));
+const attrs = mesh.geometry.attributes;
+const geometry = Object.fromEntries(Object.entries(attrs).map(([k,a]) => [k,Array.from(a.array)]));
+const transform = mesh.matrixWorld.toArray();
+fs.writeFileSync(process.argv[3], JSON.stringify({skeleton,geometry,transform,groups:mesh.geometry.groups,materials:mesh.material.map(m=>m.name)}));

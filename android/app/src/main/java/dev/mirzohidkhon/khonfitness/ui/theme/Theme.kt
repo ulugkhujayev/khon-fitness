@@ -77,6 +77,11 @@ object K {
     val Zone4 = Color(0xFFFFE14D)
     /** Secondary text on the player fills and on black: white at 75 percent, 5.9:1 on [WorkFill] (60 percent was 4.4:1). */
     val OnPhaseMuted = Color.White.copy(alpha = 0.75f)
+
+    val Studio = Color(0xFF0D1523)
+    val StudioControl = Color(0xFF1D2B3D)
+    val StudioAccent = Color(0xFF60E8D3)
+    val StudioMuted = Color(0xFFAFBFD2)
 }
 
 /**
@@ -115,6 +120,12 @@ val TextPairs: List<TextPair> = buildList {
     add(TextPair("AccentInk on Accent", K.AccentInk, K.Accent))
     add(TextPair("GreenInk on Green", K.GreenInk, K.Green))
     add(TextPair("RedInk on Red", K.RedInk, K.Red))
+    add(TextPair("Text on Studio", K.Text, K.Studio))
+    add(TextPair("Text on StudioControl", K.Text, K.StudioControl))
+    add(TextPair("StudioMuted on Studio", K.StudioMuted, K.Studio))
+    add(TextPair("StudioAccent on Studio", K.StudioAccent, K.Studio))
+    add(TextPair("StudioAccent on StudioControl", K.StudioAccent, K.StudioControl))
+    add(TextPair("Studio on StudioAccent", K.Studio, K.StudioAccent))
     // Index badges and today's cell on the soft accent; tinted buttons on the page and on a card or sheet.
     add(TextPair("Accent on AccentSoft over Bg", K.Accent, K.AccentSoft.compositeOver(K.Bg)))
     add(TextPair("Accent on AccentSoft over Surface", K.Accent, K.AccentSoft.compositeOver(K.Surface)))

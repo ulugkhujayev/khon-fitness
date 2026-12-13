@@ -22,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import dev.mirzohidkhon.khonfitness.KhonApp
+import dev.mirzohidkhon.khonfitness.Stretch3dActivity
 import dev.mirzohidkhon.khonfitness.data.DemoView
 import dev.mirzohidkhon.khonfitness.data.RoutineStretch
 import dev.mirzohidkhon.khonfitness.data.Stretch
@@ -48,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -78,6 +80,34 @@ class StretchPhotoPlayerTest {
         until(label) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.OnClick)
         frame()
+    }
+
+    @Test fun `every guide offers 3D on either side before the timer but never covers a running stretch`() {
+        var figure by mutableStateOf("")
+        var preview by mutableStateOf(true)
+        var mirror by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { KhonTheme { StretchDemonstration(figure, mirror, preview) } }
+        fun buttons() = compose.onAllNodesWithContentDescription("View in 3D").fetchSemanticsNodes().size
+        fun ready() = compose.onAllNodesWithContentDescription("Pause demo").fetchSemanticsNodes().isNotEmpty()
+        assertEquals(0, buttons())
+        assertEquals(9, guides.size)
+        val app = shadowOf(ApplicationProvider.getApplicationContext<Application>())
+        for (key in guides.keys) for (right in listOf(false, true)) {
+            figure = key
+            preview = true
+            mirror = right
+            until("$key ready on side $right") { ready() }
+            assertEquals("$key, right side $right", 1, buttons())
+            tap("View in 3D")
+            val intent = checkNotNull(app.nextStartedActivity)
+            assertEquals(Stretch3dActivity::class.java.name, intent.component?.className)
+            assertEquals(key, intent.getStringExtra("figure"))
+            assertEquals(right, intent.getBooleanExtra("mirror", !right))
+            preview = false
+            until("$key running") { !ready() }
+            assertEquals(key, 0, buttons())
+        }
     }
 
     @Test fun `preview plays each step's photo, pause holds it, and a tap shows the step with its instruction`() {

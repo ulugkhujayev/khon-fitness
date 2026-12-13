@@ -1,0 +1,19 @@
+allprojects {
+    plugins.withId("com.android.application") {
+        androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+            if (variant.buildType != "debug") variant.enable = false
+        }
+        androidComponents.finalizeDsl { dsl ->
+            def preview = new File(rootProject.projectDir, "../tools/stretch-3d/preview")
+            def build = dsl.buildTypes.getByName("debug")
+            dsl.defaultConfig.ndk.abiFilters.add("arm64-v8a")
+            build.applicationIdSuffix = ".stretchpreview"
+            build.debuggable = false
+            build.minifyEnabled = true
+            build.shrinkResources = true
+            build.proguardFiles(dsl.getDefaultProguardFile("proguard-android-optimize.txt"))
+            dsl.sourceSets.getByName("main").manifest.srcFile(new File(preview, "AndroidManifest.xml"))
+            dsl.sourceSets.getByName("debug").manifest.srcFile(new File(preview, "debug.xml"))
+        }
+    }
+}

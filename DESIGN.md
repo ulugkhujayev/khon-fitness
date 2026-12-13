@@ -566,6 +566,10 @@ Two lines, 88 px total, hairline between rows.
   content and takes the height the other controls leave, from 240 px up to
   the photo's own 720:820 shape. When even 240 px does not leave room, the
   content scrolls above Start. The list thumbnail is the side hold photo.
+- A 3D button at the top right of the ready photo and editor preview
+  opens the full-screen athlete. Drag to rotate, pinch to zoom or use
+  the slider to inspect a movement. Mirror switches sides. Reset restores
+  the view. Back returns to the photo without starting the timer.
 - Demo playback does not start the exercise clock. A new stretch or side
   opens with its demonstration playing. The Start button stays fixed below
   the scrollable guide, timer, and routine progress. The panel keeps the

@@ -88,8 +88,6 @@ class HeartRulesUiTest {
         assertEquals("avg 128 · max 164", hrStateText(typed, facts(typed, row(typed))))
         assertEquals("average 128, maximum 164 beats per minute", hrStateSpoken(typed, facts(typed, row(typed))))
         assertEquals("avg 150 · max 164 bpm", hrLine(typed, facts(typed, row(typed))))
-        assertEquals("Waiting for data", hrStateText(s, facts(s, row(s, HrState.WAITING))))
-        assertEquals("No data", hrStateText(s, facts(s, row(s, HrState.NONE))))
         assertEquals("Removed", hrStateText(s, facts(s, row(s).copy(state = HrState.OFF))))
         assertEquals("Not read", hrStateText(s, facts(s, null)))
         assertEquals("Not read", hrStateText(s, facts(s, row(s).copy(toMs = gymRange.toMs + 1))))
@@ -115,7 +113,7 @@ class HeartRulesUiTest {
         )
         val sparse = row(s, HrState.WAITING, raw = 3, used = 3, first = at(18, 3), last = at(18, 20), gap = 960)
         assertEquals(
-            listOf("Time range" to "18:02 to 19:14", "Heart rate" to "Waiting for data", "Readings" to "3 read · 3 used", "First reading" to "18:03",
+            listOf("Time range" to "18:02 to 19:14", "Heart rate" to "Partial data", "Readings" to "3 read · 3 used", "First reading" to "18:03",
                 "Last reading" to "18:20", "Longest gap" to "16 min", "Source" to "Mi Fitness"),
             hrFactRows(s, facts(s, sparse), emptyList(), zone, label),
         )
@@ -124,7 +122,7 @@ class HeartRulesUiTest {
         val two = row(s, origins = "com.mi.health,com.strava")
         assertTrue("Also seen" to "com.strava" in hrFactRows(s, facts(s, two), emptyList(), zone, label))
         val empty = SessionHr("g", gymRange.fromMs, gymRange.toMs, HrState.NONE, fetchedAt = at(20, 0))
-        assertEquals(listOf("Time range" to "18:02 to 19:14", "Heart rate" to "No data"), hrFactRows(s, facts(s, empty), emptyList(), zone, label))
+        assertEquals(listOf("Time range" to "18:02 to 19:14", "Heart rate" to "No readings"), hrFactRows(s, facts(s, empty), emptyList(), zone, label))
         assertEquals(listOf("Heart rate" to "No time range"), hrFactRows(gym(r = null), HrFacts.NoRange, emptyList(), zone, label))
         assertEquals(listOf("Time range" to "18:02 to 19:14", "Heart rate" to "Removed"), hrFactRows(s, facts(s, row(s).copy(state = HrState.OFF)), emptyList(), zone, label))
     }
@@ -200,13 +198,55 @@ class HeartRulesUiTest {
         assertEquals(listOf("Heart rate in work intervals" to listOf(ChartPoint(day, 160.0))), cardioHrCharts(listOf(neither), listOf(typed), rounds.take(1), f))
     }
 
-    @Test fun `the sheet's only line is the failure line`() {
+    @Test fun `a read error replaces guidance for incomplete data`() {
         val s = gym()
         for (state in listOf(HrState.FILLED, HrState.WAITING, HrState.NONE, HrState.OFF)) {
-            assertNull(state, hrSheet(s, row(s, state), emptyList(), zone, failed = false) { it }.line)
             assertEquals("Health Connect did not answer", hrSheet(s, row(s, state), emptyList(), zone, failed = true) { it }.line)
             assertEquals("Khon could not read its stored band heart rate", hrSheet(s, row(s, state), emptyList(), zone, failed = false, bandFailed = true) { it }.line)
         }
         assertNull(sheet(s, null).line)
+        assertNull(sheet(s, row(s)).line)
+        assertNull(sheet(s, row(s, HrState.OFF)).line)
+        assertNull(sheet(s, row(s, HrState.WAITING).copy(fromMs = gymRange.fromMs + 1)).line)
+        assertNull(sheet(gym(r = null), row(s, HrState.NONE)).line)
+    }
+
+    @Test fun `gym and swim report usable readings regardless of retry age`() {
+        val swim = cardio(avg = 151).copy(exerciseName = "Swim", sourceId = "swim")
+        for (s in listOf(gym(avg = 151), swim)) {
+            val range = hrWindow(s, zone)!!
+            val half = range.lengthMs / 2
+            fun points(n: Int, span: Long) = List(n) { HeartPoint(range.fromMs + it * span / (n - 1), 123) }
+            val rejected = listOf(HeartPoint(range.fromMs - 1, 120), HeartPoint(range.toMs, 120), HeartPoint(range.fromMs, 29))
+            for (age in listOf(WAITING_MS, WAITING_MS + 1)) {
+                fun saved(samples: List<HeartPoint>): SessionHr {
+                    val records = if (samples.isEmpty()) emptyList() else listOf(HeartRecord("mi", samples))
+                    return hrRow(s.id, range, readHeart(records, range), range.toMs + age, null)
+                }
+                for (samples in listOf(emptyList(), rejected, listOf(HeartPoint(range.fromMs, 123)),
+                    points(9, half), points(10, half - 1))) {
+                    val row = saved(samples)
+                    val empty = samples.isEmpty() || samples == rejected
+                    val label = if (empty) "No readings" else "Partial data"
+                    assertEquals(label, hrStateText(s, facts(s, row)))
+                    assertEquals(label, hrStateSpoken(s, facts(s, row)))
+                    val sheet = sheet(s, row)
+                    assertTrue("Heart rate" to label in sheet.facts)
+                    assertTrue(sheet.reread && sheet.remove)
+                    assertFalse(sheet.facts.any { it.first == "Average" || it.first == "Maximum" })
+                    if (samples == rejected) {
+                        assertTrue("Readings" to "3 read · 0 used" in sheet.facts)
+                        assertTrue("Also seen" to "mi" in sheet.facts)
+                    }
+                    val hint = requireNotNull(sheet.line)
+                    assertTrue(hint.contains("Sync your band") && hint.contains("Read again"))
+                    if (empty) assertTrue(hint.contains("No usable readings"))
+                    else assertTrue(hint.contains("$COMPLETE_INSTANTS readings") && hint.contains("one source") && hint.contains("at least half"))
+                }
+                val complete = saved(points(10, half))
+                assertEquals("avg 123 · max 123", hrStateText(s, facts(s, complete)))
+                assertNull(sheet(s, complete).line)
+            }
+        }
     }
 }

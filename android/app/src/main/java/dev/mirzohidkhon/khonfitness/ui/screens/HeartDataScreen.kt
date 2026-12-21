@@ -16,10 +16,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
@@ -76,7 +79,10 @@ fun HeartDataScreen(
     var status by remember { mutableStateOf(access.status()) }
     var granted by remember { mutableStateOf<Boolean?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    val permLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { refresh++ }
+    val permLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { permissions ->
+        if (HealthHeartSource.HEART_READ in permissions) heart.fillHeartRate()
+        refresh++
+    }
     LaunchedEffect(refresh, status) {
         if (status == HcStatus.AVAILABLE) granted = runCatching { access.granted() }.getOrDefault(false)
     }
@@ -174,10 +180,11 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
                     }
                 }
             }
+            val line = if (reading) "Reading heart rate…" else sheet.line
+            if (line != null) GroupFooter(line, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, error = failed || bandFailed)
             if (sheet.remove) GroupedList(Modifier.padding(top = 20.dp), elevated = true) {
                 ActionRow(Icons.Trash, "Remove", color = K.Red, divider = false, onClick = onRemove)
             }
-            sheet.line?.let { GroupFooter(it) }
         }
     }
 }

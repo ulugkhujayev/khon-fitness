@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What [HeartFill.rereadHeartRate] did. [DROPPED]: the read ended, but its session, range, row, or data changed
@@ -34,6 +37,7 @@ class HeartFill(
     private val generation: () -> Long,
     private val clocks: Clocks = SystemClocks,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val readTimeoutMs: Long = 15_000L,
 ) {
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private var runner: Job? = null
@@ -58,7 +62,7 @@ class HeartFill(
         }
     }
     private val readLock = Mutex()
-    internal val importSource = HeartSource { range -> readLock.withLock { source.records(range) } }
+    internal val importSource = HeartSource { range -> readLock.withLock { readRecords(range) } }
     private enum class Trigger { PASS, SWIM_REVIEW, EXPLICIT }
     private val rereads = mutableMapOf<String, CompletableDeferred<HrReread>>()
     private var lastForeground: Long? = null
@@ -115,6 +119,15 @@ class HeartFill(
 
     suspend fun refreshSwim(sessionId: String): HrReread = read(sessionId, Trigger.SWIM_REVIEW)
 
+    private suspend fun readRecords(range: HrRange): List<HeartRecord> {
+        val result = withTimeoutOrNull(readTimeoutMs) {
+            val read = runCatching { source.records(range) }
+            currentCoroutineContext().ensureActive()
+            read
+        } ?: error("Heart rate read timed out")
+        return result.getOrThrow()
+    }
+
     /** "Remove" ([KhonDao.removeSessionHr]): the row becomes `off`, so no pass reads it and a running read cannot commit. */
     suspend fun removeHeartRate(sessionId: String): Boolean = dao.removeSessionHr(sessionId, zone, clocks.wallMs())
 
@@ -166,9 +179,11 @@ class HeartFill(
         }
         var healthFailed = false
         val records = try {
-            source.records(range)
+            readRecords(range)
         } catch (e: CancellationException) {
-            throw e
+            if (trigger == Trigger.EXPLICIT) throw e
+            currentCoroutineContext().ensureActive()
+            return@withLock HrReread.FAILED
         } catch (e: BandReadFailed) {
             return@withLock HrReread.BAND_FAILED
         } catch (e: HealthReadFailed) {

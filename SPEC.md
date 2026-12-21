@@ -656,6 +656,11 @@ band values alone, and only when they are complete and the session has no
 a `filled` row exists, without band values, or when the band values cannot
 be read, the read writes nothing and does not count as a try.
 
+The app gives each heart rate source call 15 seconds after it acquires
+the read lock. A timeout keeps the saved readings and lets the next
+workout proceed. A provider cancellation also leaves the rest of the
+automatic batch eligible for reads.
+
 One runner reads, one read at a time. Gym Finish, cardio Save, and the app
 coming to the foreground (at most once per 10 minutes of elapsed time) ask
 it to run; none of them waits. A pass first deletes each row that is not
@@ -697,8 +702,8 @@ nothing. The maximum is always the measured one.
   owner typed.
 - Settings has a "Heart rate data" row. Its screen lists the finished
   sessions of the last 30 days, newest first: the name over the date, and
-  the state on the right ("avg 128 · max 164", "Waiting for data", "No
-  data", "Removed", "Not read", "No time range"). A tap opens a sheet with
+  the state on the right ("avg 128 · max 164", "Partial data", "No
+  readings", "Removed", "Not read", "No time range"). A tap opens a sheet with
   the facts of the read: the range as clock times, readings read and used,
   first and last reading, the longest gap, each work round's average, the
   source app and other apps seen, average and maximum. A fact without a
@@ -708,8 +713,11 @@ nothing. The maximum is always the measured one.
   owner typed one.
 - The sheet has "Read again" (not without a range) and "Remove" (only
   while a row that is not off exists; it asks first). After "Read again"
-  the rows show the state: the new facts, "Waiting for data", "No data",
-  or "Not read". A read that fails shows one line: "Khon could not read
+  the rows show the latest facts. "Partial data" means the app has some
+  usable readings but too few or too short a span for a summary.
+  "No readings" means none matched. The sheet explains how to retry after
+  sync. Only an active request shows "Reading heart rate…".
+  A read that fails shows one line: "Khon could not read
   its stored band heart rate" when the stored band values could not be
   read, else "Health Connect did not answer". The line belongs to the open sheet, its range, and the row it
   showed at the tap. Remove, "Use this time range", a range change (also
@@ -722,7 +730,7 @@ nothing. The maximum is always the measured one.
   accepts shows its start and finish as clock times and that action.
 - Without Health Connect or without the heart rate permission, the screen
   shows the Import screen's card for that case. It asks only for heart
-  rate.
+  rate. Granting access starts a new pass.
 
 Review of a finished session with a range shows its heart rate as one
 picture. A stale or removed row shows nothing. For swims, Review labels

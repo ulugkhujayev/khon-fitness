@@ -617,6 +617,44 @@ measured value shows only where the typed one is empty. No data is better
 than wrong data. An uncertain time gives no range. A thin read gives no
 workout summary.
 
+### Mi Fitness files
+
+Use Settings → Heart rate data → Import Mi Fitness file to add readings
+when Health Connect lacks them. Export a backup from Settings first. The
+local picker accepts a UTF-8 CSV in Khon's format. A Mi Fitness TCX file
+can omit heart rate. Copy only the clock minutes and values that Mi Fitness
+shows. Use a separate row for the average and maximum if Mi Fitness reports
+both for that workout.
+
+```csv
+sport,start,end,minute,bpm,average,maximum
+swim,2025-02-10T09:01:30+05:00,2025-02-10T09:31:30+05:00,09:07,112,,
+gym,2025-02-11T14:55:00+05:00,2025-02-11T16:26:00+05:00,,,128,163
+```
+
+Use one offset per workout and repeat the same start and end on each row.
+The file can contain up to 128 KiB, 1,024 rows and 64 workouts. Use whole
+numbers from 30 to 230 bpm. Do not supply seconds for a reading. Khon
+accepts it only if the whole minute falls inside both workout intervals.
+
+The preview requires one finished workout of the same sport. Both starts
+must agree within a minute. Allow one minute at the end of a swim and
+five minutes at the end of a gym session. The overlap must cover at least
+90 percent of the longer interval. The extra minute used for cardio
+provider reads does not extend the workout. Check both time ranges and
+the list of skipped items before choosing Import.
+
+Khon checks the preview again inside the write transaction. A changed
+record cancels the import. A repeat adds only missing values. A conflict
+leaves that workout alone. The file cannot add sessions or change manual
+entries. Review and Heart rate data show the source, clock minutes and
+reported summary separately. They leave gaps in the record. The app
+excludes these values from charts, averages, maximums, rounds, load and
+scores. A provider refresh keeps them for the same time range. Remove
+clears all heart rate data for that workout, including the import.
+
+### Workout clocks
+
 Clocks. A wall time counts as a clock fact only when the wall clock and
 elapsed realtime moved by the same amount since the anchor, within 2 s. A
 gym session takes its anchor at Start. A set check stamps `checkedAt` only
@@ -701,7 +739,8 @@ nothing. The maximum is always the measured one.
   average, as the placeholder of an empty field. Save writes only what the
   owner typed.
 - Settings has a "Heart rate data" row. Its screen lists the finished
-  sessions of the last 30 days, newest first: the name over the date, and
+  sessions of the last 30 days and older sessions with Mi Fitness data.
+  It shows the latest session first, with the name over the date and
   the state on the right ("avg 128 · max 164", "Partial data", "No
   readings", "Removed", "Not read", "No time range"). A tap opens a sheet with
   the facts of the read: the range as clock times, readings read and used,
@@ -905,6 +944,11 @@ taken only when its session exists after the import, its range is not
 empty, its state is one of the four, every sample lies inside the range
 with 30 to 230 bpm, a filled row has samples and values in that range, and
 an off row has neither. Of two rows for one session the last wins.
+
+Room version 7 adds a nullable `miFitness` field to `session_hr`. Old
+backups omit this field. Restore checks its sport, time range, summary
+and every minute. If this part is invalid, Khon keeps the other valid
+readings in the row.
 
 Replace takes the file's rows. Merge keeps the local unit: a session, set,
 or round that exists on the phone keeps its own range, anchor, run numbers,

@@ -6,6 +6,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonObject
 
 /** Decodes each heart rate row of a file by itself: a row that does not decode is dropped, never the file. */
 object LenientSessionHrList : KSerializer<List<SessionHr>> {
@@ -15,7 +16,13 @@ object LenientSessionHrList : KSerializer<List<SessionHr>> {
     override fun deserialize(decoder: Decoder): List<SessionHr> {
         val json = decoder as? JsonDecoder ?: return list.deserialize(decoder)
         val array = json.decodeJsonElement() as? JsonArray ?: return emptyList()
-        return array.mapNotNull { runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), it) }.getOrNull() }
+        return array.mapNotNull { value ->
+            if (value !is JsonObject) return@mapNotNull null
+            val row = runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), value) }.getOrNull()
+            if (row != null || "miFitness" !in value) row else runCatching {
+                json.json.decodeFromJsonElement(SessionHr.serializer(), JsonObject(value - "miFitness"))
+            }.getOrNull()
+        }
     }
 }
 

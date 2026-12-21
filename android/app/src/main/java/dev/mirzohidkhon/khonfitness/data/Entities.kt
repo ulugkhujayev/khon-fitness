@@ -179,6 +179,7 @@ data class SessionHr(
     val avgHr: Int? = null,
     val maxHr: Int? = null,
     val fetchedAt: Long,
+    val miFitness: MiWorkout? = null,
 )
 
 /**

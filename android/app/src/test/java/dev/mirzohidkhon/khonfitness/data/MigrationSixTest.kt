@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * A version 5 database, made from its exported schema with rows of every kind, opens at version 6 through
+ * A version 5 database, made from its exported schema with rows of every kind, opens at version 7 through
  * [KhonDatabase.build]: every old row reads back equal and `band_hr` is empty, with the table and index of a fresh install.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -53,6 +53,7 @@ class MigrationSixTest {
         val cv = ContentValues()
         for (f in row.javaClass.declaredFields) {
             if (Modifier.isStatic(f.modifiers) || f.isSynthetic) continue
+            if (table == "session_hr" && f.name == "miFitness") continue
             f.isAccessible = true
             val k = "`${f.name}`"
             when (val v = f.get(row)) {
@@ -98,7 +99,7 @@ class MigrationSixTest {
         buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { c.getString(it) ?: "null" }) }
     }
 
-    @Test fun `C1 C26 a version 5 database opens at 6 with every row unchanged and an empty band_hr`() = runBlocking {
+    @Test fun `C1 C26 a version 5 database opens at 7 with every row unchanged and an empty band_hr`() = runBlocking {
         createAt5().apply {
             sessions.forEach { insertEntity("sessions", it) }
             insertEntity("set_logs", setLog)
@@ -108,7 +109,7 @@ class MigrationSixTest {
         }
         val db = KhonDatabase.build(context).also { opened += it }
         val dao = db.dao()
-        assertEquals(6, db.openHelper.readableDatabase.version)
+        assertEquals(7, db.openHelper.readableDatabase.version)
         assertEquals(sessions.sortedBy { it.id }, dao.sessionsOnce().sortedBy { it.id })
         assertEquals(listOf(setLog), dao.allSetLogsOnce())
         assertEquals(rounds, dao.intervalLogsOnce().sortedBy { it.id })
@@ -122,7 +123,7 @@ class MigrationSixTest {
         createAt5().close()
         val migrated = KhonDatabase.build(context).also { opened += it }.openHelper.writableDatabase
         val fresh = Room.databaseBuilder(context, KhonDatabase::class.java, "fresh.db").build().also { opened += it }.openHelper.writableDatabase
-        assertEquals(6, fresh.version)
+        assertEquals(7, fresh.version)
         val schema = fresh.schemaOf()
         assertEquals(schema, migrated.schemaOf())
         assertEquals(listOf("index", "index", "table"), schema.map { it.substringBefore(" ") })

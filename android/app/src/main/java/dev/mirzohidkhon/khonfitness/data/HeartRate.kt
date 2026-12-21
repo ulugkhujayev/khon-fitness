@@ -40,11 +40,16 @@ fun localDate(epochMs: Long, zone: ZoneId): String = Instant.ofEpochMilli(epochM
  * `[timedFrom, min(timedTo + 60 s, finishedAt))`; imported cardio: `[timedFrom, timedTo)`; both of 2 minutes to 6 hours.
  */
 fun hrWindow(session: Session, zone: ZoneId): HrRange? {
+    val range = storedHrRange(session) ?: return null
+    if (session.date != localDate(range.fromMs, zone) && session.date != localDate(session.startedAt, zone)) return null
+    return range
+}
+
+internal fun storedHrRange(session: Session): HrRange? {
     val finishedAt = session.finishedAt ?: return null
     val from = session.timedFrom ?: return null
     val to = session.timedTo ?: return null
     if (from >= to) return null
-    if (session.date != localDate(from, zone) && session.date != localDate(session.startedAt, zone)) return null
     return when (session.itemType) {
         ItemType.PROGRAM -> HrRange(from, to).takeIf { it.lengthMs in GYM_RANGE_MS }
         ItemType.CARDIO -> {

@@ -1,6 +1,7 @@
 package dev.mirzohidkhon.khonfitness.data
 
 import dev.mirzohidkhon.khonfitness.health.HealthImport
+import java.io.InputStream
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -386,6 +387,15 @@ class KhonRepository(
     fun bandHrWriter(scope: CoroutineScope): BandHrWriter = BandHrWriter(dao, scope)
     /** The stored band values as a heart rate source, read after [writer] wrote what it received. */
     fun bandHeartSource(writer: BandHrWriter): HeartSource = BandHeartSource(dao, writer)
+    suspend fun previewMiFitness(input: InputStream): MiPreview {
+        val began = generation
+        val records = withContext(Dispatchers.IO) { readMiFitnessCsv(input) }
+        return dao.previewMiFitness(records, zone(), clocks.wallMs(), began)
+    }
+
+    suspend fun importMiFitness(preview: MiPreview): Boolean =
+        dao.importMiFitness(preview, zone, clocks) { generation }
+
     fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
     val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
     /** A session with its logs, then its origin, under the origin lock. */

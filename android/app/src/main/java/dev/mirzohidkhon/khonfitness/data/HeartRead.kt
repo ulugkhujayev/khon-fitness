@@ -134,6 +134,9 @@ fun hrRow(sessionId: String, range: HrRange, reading: HeartReading, now: Long, f
         firstMs = reading.firstMs, lastMs = reading.lastMs, maxGapSec = reading.maxGapSec,
         avgHr = reading.avgHr.takeIf { filled }, maxHr = reading.maxHr.takeIf { filled },
         fetchedAt = laterThan(from, now),
+        miFitness = from?.takeIf {
+            it.state != HrState.OFF && it.sessionId == sessionId && it.fromMs == range.fromMs && it.toMs == range.toMs
+        }?.miFitness,
     )
 }
 

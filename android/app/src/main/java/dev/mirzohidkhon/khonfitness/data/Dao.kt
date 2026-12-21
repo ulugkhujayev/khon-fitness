@@ -431,17 +431,49 @@ interface KhonDao {
     @Query("DELETE FROM session_hr WHERE sessionId = :sessionId") suspend fun deleteSessionHr(sessionId: String)
     @Query("DELETE FROM session_hr") suspend fun clearSessionHr()
 
+    @Query("SELECT id FROM exercises WHERE modalityId = 'swim' AND kind = 'cardio'")
+    suspend fun swimExerciseIds(): List<String>
+
+    @Transaction suspend fun previewMiFitness(input: List<MiWorkout>, zone: ZoneId, now: Long, generation: Long): MiPreview {
+        val sessions = sessionsOnce().filter { session ->
+            val start = session.timedFrom ?: return@filter false
+            input.any { spanMs(it.fromMs, start) in -60_000L..60_000L }
+        }
+        val rows = sessions.mapNotNull { sessionHr(it.id) }
+        return planMiFitness(input, sessions, swimExerciseIds().toSet(), rows, zone, now, generation)
+    }
+
+    @Transaction suspend fun importMiFitness(
+        preview: MiPreview, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
+    ): Boolean {
+        val now = clocks.wallMs()
+        val current = previewMiFitness(preview.input, zone(), now, generation())
+        if (current.generation != preview.generation || current.zone != preview.zone ||
+            current.items != preview.items || current.previous != preview.previous) return false
+        val ready = current.items.filter { it.state == MiMatchState.READY }
+        if (ready.isEmpty()) return false
+        val rows = ready.map { item ->
+            val session = requireNotNull(item.session)
+            val range = requireNotNull(hrWindow(session, current.zone))
+            val previous = current.previous[session.id]
+            val row = previous ?: hrRow(session.id, range, readHeart(emptyList(), range), now, null)
+            row.copy(miFitness = item.workout)
+        }
+        upsertSessionHrs(rows)
+        return true
+    }
+
     /**
      * A read's [row], written only when [current] holds (the repository generation is the one the read began with), the
      * session exists, its range ([hrWindow]) in the [zone] read in this transaction is the range read, and its row is
-     * still [from]: the same state and `fetchedAt`, or still absent. Returns whether it wrote.
+     * still [from], including any supplemental readings saved since the last fetch. Returns whether it wrote.
      */
     @Transaction suspend fun commitSessionHr(row: SessionHr, from: SessionHr?, zone: () -> ZoneId, current: () -> Boolean): Boolean {
         if (!current()) return false
         val session = session(row.sessionId) ?: return false
         if (hrWindow(session, zone()) != HrRange(row.fromMs, row.toMs)) return false
         val now = sessionHr(row.sessionId)
-        if (now?.state != from?.state || now?.fetchedAt != from?.fetchedAt) return false
+        if (now != from) return false
         upsertSessionHr(row)
         return true
     }
@@ -730,7 +762,10 @@ interface KhonDao {
         upsertSetLogs(if (replace) b.setLogs else b.setLogs.map { mergedSet(localSets[it.id], it) })
         upsertIntervalLogs(if (replace) b.intervalLogs else b.intervalLogs.map { mergedRound(localRounds[it.id], it) })
         b.sessions.forEach { f -> localSessions[f.id]?.let { if (boundsChanged(it, f)) clearRoundTimes(f.id) } }
-        upsertSessionHrs(importedHr(b.sessionHr, b.sessions.map { it.id }.filter { it !in localSessions }.toSet()))
+        val newSessions = b.sessions.filter { it.id !in localSessions }.associateBy { it.id }
+        val incoming = importedHr(b.sessionHr, newSessions.keys)
+        val swims = if (incoming.any { it.miFitness != null }) swimExerciseIds().toSet() else emptySet()
+        upsertSessionHrs(incoming.map { row -> row.validateSupplement(newSessions.getValue(row.sessionId), swims) })
         upsertBodyweights(b.bodyweights); upsertWeekPlan(b.weekPlan); upsertOverrides(b.overrides)
         upsertStretches(b.stretches); upsertStretchRoutines(b.stretchRoutines); upsertRoutineStretches(b.routineStretches)
         upsertStretchSessions(b.stretchSessions); b.eatingWindow?.let { upsert(it) }; upsertWindowDays(b.windowDays)

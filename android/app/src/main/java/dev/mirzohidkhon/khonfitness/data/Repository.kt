@@ -424,20 +424,25 @@ class KhonRepository(
     suspend fun importDraft(d: dev.mirzohidkhon.khonfitness.health.ImportDraft, ex: Exercise): ImportResult {
         val pendingAtSubmit = timer.resultPending()
         val fields = ex.fieldList
+        val swim = d.modalityId == "swim" || ex.modalityId == "swim"
         val pool = d.poolLength ?: 25
         val laps = when { "laps" !in fields -> null; d.laps != null -> d.laps; d.distanceM != null -> d.distanceM / pool; else -> null }
         val session = Session(
             id = newId(), date = d.date.iso(), startedAt = d.start.toEpochMilli(), finishedAt = d.end.toEpochMilli(), itemType = ItemType.CARDIO,
-            exerciseId = ex.id, exerciseName = ex.name, timeSec = d.seconds, distanceM = d.distanceM, avgHr = d.avgHr,
+            exerciseId = ex.id, exerciseName = ex.name, timeSec = d.seconds, distanceM = d.distanceM, avgHr = d.avgHr.takeUnless { swim },
             laps = laps, poolLength = if (laps != null) pool else null, sourceId = d.mergedIds.joinToString(","),
             note = if (d.origins.size > 1) "From " + d.originLabel else "",
             timedFrom = d.start.toEpochMilli(), timedTo = d.end.toEpochMilli(),
         )
         val hrs = dev.mirzohidkhon.khonfitness.health.HealthImport.intervalHeartRates(d, ex)
-        val logs = hrs.mapIndexed { i, hr -> IntervalLog(newId(), session.id, i, avgHr = hr) }
+        val logs = hrs.mapIndexed { i, hr -> IntervalLog(newId(), session.id, i, avgHr = hr.takeUnless { swim }) }
+        val heart = d.swimHeart?.takeIf { swim }?.let {
+            val now = clocks.wallMs()
+            if (it.range.toMs > now) null else hrRow(session.id, it.range, it.reading, now, null)
+        }
         beforeImportAdmission()
         val result = timerLock.withLock {
-            dao.insertImportedSession(session, logs, d.records, { pendingAtSubmit || timer.resultPending() }, zone, afterImportChecks)
+            dao.insertImportedSession(session, logs, d.records, { pendingAtSubmit || timer.resultPending() }, zone, afterImportChecks, heart)
         }
         if (result == ImportResult.SAVED) requestFill()
         return result

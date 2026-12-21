@@ -94,6 +94,94 @@ class BandImportTest {
 
     private val record = band("b1", at(18, 0), at(18, 40))
 
+    @Test fun `swim heart rate covers the merged 37 minutes and 20 seconds and saves with the import`() = runBlocking {
+        val swim = Exercise("laps", "Zone 2 swim", Kind.CARDIO, modalityId = "swim", fields = "poolLength,laps,time")
+        dao.upsert(swim)
+        val range = HrRange(at(18, 0), at(18, 37, second = 20))
+        val pool = band("pool", range.fromMs, at(18, 28), "swim").copy(distanceM = 750, laps = 30, poolLength = 25)
+        val watch = band("watch", at(18, 25), range.toMs, "swim").copy(distanceM = 275, laps = 11)
+        val points = (0..8).map { HeartPoint(range.fromMs + it * MIN, 120) } +
+            listOf(HeartPoint(range.toMs - 1, 135), HeartPoint(range.fromMs - 1, 220), HeartPoint(range.toMs, 220),
+                HeartPoint(range.fromMs, 120), HeartPoint(range.fromMs + 10, 29), HeartPoint(range.fromMs + 20, 231))
+        val source = FakeHeart { listOf(HeartRecord("watch", List(30) { HeartPoint(range.fromMs + it, 200) }), HeartRecord("mi", points)) }
+        val records = listOf(watch, pool, record)
+        assertEquals(2, count(records))
+        val draft = HealthImport.offered(records, repo.importLocal(), swimHeart = source).single { it.modalityId == "swim" }
+        assertEquals(listOf(range), source.calls)
+        assertEquals(122, draft.avgHr)
+        assertEquals(listOf(750, 30, 25), listOf(draft.distanceM, draft.laps, draft.poolLength))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        clocks.pass(31 * DAY_MS)
+        assertEquals(ImportResult.SAVED, repo.importDraft(draft, swim))
+        val saved = imported().single()
+        assertEquals(2240, saved.timeSec)
+        assertEquals(listOf("pool", "watch"), claimedIds(saved))
+        assertNull(saved.avgHr)
+        val row = dao.sessionHr(saved.id)!!
+        assertEquals(HrFacts.Filled(row), hrFacts(saved, row, TEST_ZONE))
+        assertEquals(10, row.sampleCount)
+        assertEquals("mi", row.origin)
+        assertEquals(122, row.avgHr)
+        assertEquals(135, row.maxHr)
+        assertEquals(range.toMs - 1, row.lastMs)
+        assertEquals(ImportResult.ALREADY_IMPORTED, repo.importDraft(draft, swim))
+        assertEquals(listOf(row), dao.sessionHrOnce())
+        assertTrue(HealthImport.offered(listOf(watch, pool), repo.importLocal(), swimHeart = source).isEmpty())
+        assertEquals(listOf(range), source.calls)
+    }
+
+    @Test fun `partial swim readings survive import without a summary and roll back with the session`() = runBlocking {
+        val swim = Exercise("lake", "Open water", Kind.CARDIO, modalityId = "swim")
+        dao.upsert(swim)
+        val draft = band("lake", at(18, 0), at(18, 30), "swim")
+        val source = FakeHeart { sparse(it) }
+        val offered = HealthImport.offered(listOf(draft), repo.importLocal(), swimHeart = source).single()
+        assertNull(offered.avgHr)
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_hr BEFORE INSERT ON session_hr BEGIN SELECT RAISE(ABORT, 'held'); END")
+        assertTrue(runCatching { repo.importDraft(offered, swim) }.isFailure)
+        assertTrue(imported().isEmpty())
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        assertEquals(0, fills)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_hr")
+        assertEquals(ImportResult.SAVED, repo.importDraft(offered, swim))
+        val row = dao.sessionHr(imported().single().id)!!
+        assertEquals(HrState.WAITING, row.state)
+        assertEquals(3, row.sampleCount)
+        assertNull(row.avgHr)
+        assertNull(row.maxHr)
+    }
+
+    @Test fun `a failed swim read keeps the draft and accepts only complete band fallback`() = runBlocking {
+        val swim = band("pool", at(18, 0), at(18, 37, second = 20), "swim")
+        val health = FakeHeart { error("read failed") }
+        val band = FakeHeart { sparse(it) }
+        val source = CombinedHeartSource(health, band)
+        suspend fun offered() = HealthImport.offered(listOf(swim), repo.importLocal(), swimHeart = source).single()
+        assertEquals(swim, offered())
+        band.answer = { everyMinute(it, 132, BAND_ORIGIN) }
+        assertEquals(132, offered().avgHr)
+        band.answer = { error("band failed") }
+        assertEquals(swim, offered())
+        band.answer = { throw kotlinx.coroutines.CancellationException() }
+        assertTrue(runCatching { offered() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+
+    @Test fun `a swim import leaves editable averages free for a later heart rate reading`() = runBlocking {
+        val swim = Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim", intervals = true, rounds = 2,
+            workSec = 120, restSec = 60, fields = "poolLength,laps,time")
+        dao.upsert(swim)
+        for (type in listOf("swim", null)) {
+            val draft = band("s-$type", at(18, 0), at(18, 37, second = 20), type, "Swim", samples = 1, avg = 110)
+                .copy(distanceM = 750, laps = 30, poolLength = 25)
+            assertEquals(ImportResult.SAVED, repo.importDraft(draft, swim))
+            val saved = imported().single { it.sourceId == draft.sourceId }
+            assertEquals(listOf(2240, 750, 30, 25), listOf(saved.timeSec, saved.distanceM, saved.laps, saved.poolLength))
+            assertEquals(HrRange(at(18, 0), at(18, 37, second = 20)), hrWindow(saved, TEST_ZONE))
+            assertNull(saved.avgHr)
+            assertEquals(listOf(null, null), dao.intervalLogsOnce().filter { it.sessionId == saved.id }.map { it.avgHr })
+        }
+    }
+
     @Test fun `D1 a band run that an app run overlaps by 36 of its 40 minutes is covered, finished or not`() = runBlocking {
         for (finished in listOf(true, false)) {
             fresh()

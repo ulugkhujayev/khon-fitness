@@ -341,7 +341,7 @@ interface KhonDao {
 
     @Transaction suspend fun insertImportedSession(
         session: Session, intervalLogs: List<IntervalLog>, records: List<BandRecord>, timerPending: () -> Boolean, zone: () -> ZoneId,
-        checked: suspend () -> Unit,
+        checked: suspend () -> Unit, heart: SessionHr?,
     ): ImportResult {
         val local = importLocal(zone()) {}
         if ((claimedIds(session) + records.map { it.id }).any { it in local.claimed }) return ImportResult.ALREADY_IMPORTED
@@ -349,6 +349,9 @@ interface KhonDao {
         if (timerPending()) return ImportResult.TIMER_PENDING
         checked()
         insertSessionWithLogs(session, emptyList(), intervalLogs)
+        if (heart != null && heart.sessionId == session.id && hrWindow(session, zone()) == HrRange(heart.fromMs, heart.toMs)) {
+            upsertSessionHr(heart)
+        }
         return ImportResult.SAVED
     }
 

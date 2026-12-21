@@ -58,6 +58,8 @@ class HeartFill(
         }
     }
     private val readLock = Mutex()
+    internal val importSource = HeartSource { range -> readLock.withLock { source.records(range) } }
+    private enum class Trigger { PASS, SWIM_REVIEW, EXPLICIT }
     private val rereads = mutableMapOf<String, CompletableDeferred<HrReread>>()
     private var lastForeground: Long? = null
 
@@ -100,7 +102,7 @@ class HeartFill(
         }
         if (!mine) return shared.await()
         try {
-            val result = read(sessionId, auto = false)
+            val result = read(sessionId, Trigger.EXPLICIT)
             shared.complete(result)
             return result
         } catch (e: Throwable) {
@@ -110,6 +112,8 @@ class HeartFill(
             synchronized(rereads) { rereads.remove(sessionId) }
         }
     }
+
+    suspend fun refreshSwim(sessionId: String): HrReread = read(sessionId, Trigger.SWIM_REVIEW)
 
     /** "Remove" ([KhonDao.removeSessionHr]): the row becomes `off`, so no pass reads it and a running read cannot commit. */
     suspend fun removeHeartRate(sessionId: String): Boolean = dao.removeSessionHr(sessionId, zone, clocks.wallMs())
@@ -132,7 +136,7 @@ class HeartFill(
         sessions.values
             .filter { s -> hrWindow(s, zone)?.let { fillDue(it.toMs, now) } == true && rows[s.id].let { it == null || it.state == HrState.WAITING } }
             .sortedBy { it.startedAt }
-            .forEach { read(it.id, auto = true) }
+            .forEach { read(it.id, Trigger.PASS) }
     }
 
     /**
@@ -141,12 +145,25 @@ class HeartFill(
      * When Health Connect failed, the band's values alone count only if they fill a session that has no `filled` row;
      * else the read failed: without Health Connect's answer a read never replaces a summary.
      */
-    private suspend fun read(sessionId: String, auto: Boolean): HrReread = readLock.withLock {
+    private suspend fun read(sessionId: String, trigger: Trigger): HrReread = readLock.withLock {
         val began = generation()
         val session = dao.session(sessionId) ?: return@withLock HrReread.NO_RANGE
-        val range = hrWindow(session, zone()) ?: return@withLock HrReread.NO_RANGE
+        val currentZone = zone()
+        val range = hrWindow(session, currentZone) ?: return@withLock HrReread.NO_RANGE
         val from = dao.sessionHr(sessionId)
-        if (auto && (from != null && from.state != HrState.WAITING || !fillDue(range.toMs, clocks.wallMs()))) return@withLock HrReread.DROPPED
+        suspend fun isSwim() = session.itemType == ItemType.CARDIO &&
+            session.exerciseId?.let { dao.exercise(it)?.modalityId } == "swim"
+        when (trigger) {
+            Trigger.PASS -> if (from != null && from.state != HrState.WAITING || !fillDue(range.toMs, clocks.wallMs())) return@withLock HrReread.DROPPED
+            Trigger.SWIM_REVIEW -> {
+                if (range.toMs > clocks.wallMs() || !isSwim()) return@withLock HrReread.NO_RANGE
+                when (hrFacts(session, from, currentZone)) {
+                    HrFacts.Removed, is HrFacts.Filled -> return@withLock HrReread.DROPPED
+                    else -> Unit
+                }
+            }
+            Trigger.EXPLICIT -> Unit
+        }
         var healthFailed = false
         val records = try {
             source.records(range)
@@ -160,9 +177,15 @@ class HeartFill(
         } catch (e: Exception) {
             return@withLock HrReread.FAILED
         }
-        val row = hrRow(sessionId, range, readHeart(records, range), clocks.wallMs(), from)
-        if (healthFailed && (row.state != HrState.FILLED || from?.state == HrState.FILLED)) return@withLock HrReread.FAILED
-        if (from?.state == HrState.FILLED && from.origin == BAND_ORIGIN && row.state != HrState.FILLED) return@withLock HrReread.DROPPED
+        val fresh = hrRow(sessionId, range, readHeart(records, range), clocks.wallMs(), from)
+        if (healthFailed && (fresh.state != HrState.FILLED || from?.state == HrState.FILLED)) return@withLock HrReread.FAILED
+        if (from?.state == HrState.FILLED && from.origin == BAND_ORIGIN && fresh.state != HrState.FILLED) return@withLock HrReread.DROPPED
+        val row = if (trigger != Trigger.EXPLICIT && fresh.state != HrState.FILLED && from != null &&
+            from.fromMs == range.fromMs && from.toMs == range.toMs && fresh.sampleCount < from.sampleCount && isSwim()
+        ) {
+            if (from.state == fresh.state) return@withLock HrReread.DROPPED
+            from.copy(state = fresh.state, fetchedAt = fresh.fetchedAt)
+        } else fresh
         val wrote = try {
             dao.commitSessionHr(row, from, zone) { generation() == began }
         } catch (e: CancellationException) {

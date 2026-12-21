@@ -66,7 +66,6 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
     val exercise = exercises.find { it.id == s.exerciseId }
     val swim = s.itemType == ItemType.CARDIO && isSwim(exercise)
     val picture = remember(s, facts, logs, intervals, zone, swim) { workoutPicture(s, facts, logs, intervals, zone, swim) }
-    val summary = hrLine(s, facts)
     val imported = miFitnessOf(s, facts)
     val status = if (swim && hrState.second && picture != null) {
         swimHeartStatus(s.id, picture, facts, heart, imported != null)
@@ -77,14 +76,13 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             val stats = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR)
             Text(statLine(s, logs, swim), style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp))
-            summary?.let {
-                Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = hrSpoken(s, facts).orEmpty() })
-            }
-            status?.let { Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp)) }
             if (imported != null) {
-                providerOrigin(facts)?.let {
-                    Text("Source · ${appLabel(LocalContext.current, it)}", style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp))
+                HeartRateBySource(s, facts, status)
+            } else {
+                hrLine(s, facts)?.let {
+                    Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = hrSpoken(s, facts).orEmpty() })
                 }
+                status?.let { Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp)) }
             }
             Spacer(Modifier.height(16.dp))
             if (picture?.hasChart == true) HeartPicture(picture, Modifier.padding(bottom = 16.dp))
@@ -97,7 +95,7 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
             }
             if (s.itemType == ItemType.PROGRAM) reviewExercises(logs).forEach { sets -> ExerciseReview(sets) }
             if (s.itemType == ItemType.PROGRAM) picture?.let { SetsInOrder(it.rows) }
-            else CardioReview(s, facts, intervals, exercise?.let { ex -> modalities.find { it.id == ex.modalityId }?.name }, swim)
+            else CardioReview(s, facts, intervals, exercise?.let { ex -> modalities.find { it.id == ex.modalityId }?.name }, swim, imported != null)
             if (s.itemType == ItemType.CARDIO) ReviewScores(vm, s, exercise, facts, intervals)
             if (s.note.isNotBlank() || s.effort != null) {
                 SectionTitle("Notes", Modifier.padding(top = 12.dp))
@@ -107,6 +105,27 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeartRateBySource(session: Session, facts: HrFacts, status: String?) {
+    val stats = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR)
+    session.avgHr?.let { manual ->
+        Text("Manual average · $manual bpm", style = stats, color = K.Muted,
+            modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = "Manual average $manual beats per minute" })
+    }
+    val measured = session.copy(avgHr = null)
+    val line = hrLine(measured, facts) ?: status
+    val source = providerOrigin(facts)?.let { appLabel(LocalContext.current, it) }
+    if (line == null && source == null) return
+    val label = source?.let { "Measured by $it" } ?: "Measured heart rate"
+    val spoken = hrSpoken(measured, facts) ?: status?.replace(" bpm", " beats per minute")
+    Column(Modifier.padding(top = 2.dp).clearAndSetSemantics {
+        contentDescription = listOfNotNull(label, spoken).joinToString(", ")
+    }) {
+        Text(source?.let { "Measured · $it" } ?: label, style = stats, color = K.Muted)
+        line?.let { Text(it, style = stats, color = K.Muted) }
     }
 }
 
@@ -189,13 +208,18 @@ private fun ExerciseReview(sets: List<SetLog>) {
 }
 
 @Composable
-private fun CardioReview(s: Session, facts: HrFacts, intervals: List<IntervalLog>, type: String?, swim: Boolean) {
+private fun CardioReview(s: Session, facts: HrFacts, intervals: List<IntervalLog>, type: String?, swim: Boolean, hasImport: Boolean) {
+    val averageLabel = when {
+        !hasImport -> "Avg heart rate"
+        s.avgHr != null -> "Manual average"
+        else -> "Measured average"
+    }
     val rows = listOfNotNull(
         type?.let { "Type" to it },
         s.timeSec?.let { "Time" to "${it / 60} min" + if (it % 60 > 0) " ${it % 60} s" else "" },
         s.distanceM?.takeIf { shownMeters(s, swim) != null }?.let { "Distance" to "${fmt(it / 1000.0, 2)} km" },
         paceLine(s.timeSec, shownMeters(s, swim), swim)?.let { "Pace" to it },
-        shownAvgHr(s, facts)?.let { "Avg heart rate" to "$it bpm" },
+        shownAvgHr(s, facts)?.let { averageLabel to "$it bpm" },
         s.watts?.let { "Avg watts" to "$it W" },
         s.laps?.let { "Laps" to "$it" },
         s.poolLength?.takeIf { s.laps != null }?.let { "Pool length" to "$it m" },

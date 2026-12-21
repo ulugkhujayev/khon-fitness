@@ -342,6 +342,38 @@ class MiFitnessImportTest {
         absent("113 bpm")
     }
 
+    @Test fun reviewSeparatesManualAndMeasuredHeartRateWhenAnImportIsPresent() {
+        confirm()
+        val measured = io {
+            dao.upsert(swim.copy(avgHr = 115))
+            val row = requireNotNull(dao.sessionHr(swim.id)).copy(
+                state = HrState.FILLED, origin = "provider.test", origins = "provider.test",
+                avgHr = 135, maxHr = 162, rawCount = 3, sampleCount = 3, samples = "0:108,600:135,1800:162",
+            )
+            dao.upsertSessionHr(row)
+            row
+        }
+        compose.runOnIdle { review = swim.id }
+        waitText("113 bpm")
+        waitText("provider.test")
+        shot("review-manual")
+        absent("avg 115 · max 162")
+        compose.onNodeWithText("Manual average · 115 bpm").assertExists()
+        compose.onNodeWithText("Measured · provider.test", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("avg 135 · max 162 bpm", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Manual average 115 beats per minute").assertExists()
+        compose.onNodeWithContentDescription("Measured by provider.test, average 135, maximum 162 beats per minute").assertExists()
+        compose.onNodeWithContentDescription("average 115, maximum 162 beats per minute").assertDoesNotExist()
+        compose.onNodeWithText("Manual average").assertExists()
+        io { dao.upsertSessionHr(measured.copy(miFitness = null)) }
+        waitText("avg 115 · max 162 bpm")
+        waitText("Avg heart rate")
+        compose.onNodeWithContentDescription("average 115, maximum 162 beats per minute").assertExists()
+        absent("provider.test")
+        absent("Manual average")
+        shot("review-ordinary")
+    }
+
     @Test fun reviewShowsOnlyTheOriginalSummaryAndDoesNotChartTheSingleMinute() {
         confirm()
         compose.runOnIdle { review = "g" }

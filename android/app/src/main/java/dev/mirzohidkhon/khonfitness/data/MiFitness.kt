@@ -180,6 +180,7 @@ internal fun planMiFitness(
     zone: ZoneId, now: Long, generation: Long,
 ): MiPreview {
     val byId = saved.associateBy { it.sessionId }
+    val owners = minuteOwners(saved)
     val candidates = sessions.mapNotNull { session ->
         val range = hrWindow(session, zone) ?: return@mapNotNull null
         if (range.toMs > now || (session.finishedAt ?: return@mapNotNull null) > now) return@mapNotNull null
@@ -211,6 +212,7 @@ internal fun planMiFitness(
             old != null && (old.fromMs != range.fromMs || old.toMs != range.toMs) -> MiMatchState.CONFLICT
             points.isEmpty() && data.average == null -> MiMatchState.OUTSIDE
             proposal == null || !proposal.fits(session, range) -> MiMatchState.CONFLICT
+            proposal.claimedElsewhere(session.id, owners) -> MiMatchState.CONFLICT
             existing == proposal -> MiMatchState.ALREADY_SAVED
             else -> MiMatchState.READY
         }
@@ -226,4 +228,33 @@ internal fun SessionHr.validateSupplement(session: Session, swimIds: Set<String>
     return if (state != HrState.OFF && storedHrRange(session) == range &&
         (data.sport != "swim" || session.exerciseId in swimIds) && data.fits(session, range)
     ) this else copy(miFitness = null)
+}
+
+internal fun SessionHr.forCurrentSport(isSwim: Boolean): SessionHr =
+    if (miFitness?.sport == "swim" && !isSwim) copy(miFitness = null) else this
+
+private fun minuteOwners(rows: List<SessionHr>): Map<Long, Set<String>> {
+    val result = mutableMapOf<Long, MutableSet<String>>()
+    for (row in rows) {
+        if (row.state == HrState.OFF) continue
+        for (minute in row.miFitness?.minutes.orEmpty()) {
+            result.getOrPut(minute.timeMs) { mutableSetOf() }.add(row.sessionId)
+        }
+    }
+    return result
+}
+
+private fun MiWorkout.claimedElsewhere(id: String, owners: Map<Long, Set<String>>): Boolean =
+    minutes.any { point -> owners[point.timeMs].orEmpty().any { it != id } }
+
+internal fun withoutConflictingMinutes(incoming: List<SessionHr>, existing: List<SessionHr>): List<SessionHr> {
+    if (incoming.none { it.miFitness != null }) return incoming
+    val owners = minuteOwners(existing + incoming)
+    return incoming.map { row ->
+        val data = row.miFitness
+        if (data == null || !data.claimedElsewhere(row.sessionId, owners)) row else {
+            val kept = data.minutes.filter { owners[it.timeMs] == setOf(row.sessionId) }
+            row.copy(miFitness = data.copy(minutes = kept).takeIf { it.valid() })
+        }
+    }
 }

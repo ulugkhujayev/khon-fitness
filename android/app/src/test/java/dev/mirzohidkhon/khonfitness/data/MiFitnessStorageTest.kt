@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
@@ -292,5 +293,58 @@ class MiFitnessStorageTest {
         assertEquals(HrState.NONE, row().state)
         assertEquals(119, supplement()!!.minutes.single().bpm)
         assertTrue(source.calls.isEmpty())
+    }
+
+    @Test fun theSameMinuteCannotBeClaimedByTwoWorkoutsAcrossFilesOrBackups() = runBlocking {
+        val strength = gym.copy(startedAt = from - 5 * MIN, timedFrom = from - 5 * MIN, timedTo = to, finishedAt = to)
+        dao.upsert(strength)
+        val overlap = "gym,${day}T03:55:00Z,${day}T04:40:00Z,04:01,147,,"
+        val earlier = preview(overlap)
+        assertEquals(MiMatchState.READY, earlier.items.single().state)
+        val gymData = earlier.items.single().workout
+        assertTrue(repo.importMiFitness(preview(first)))
+        assertFalse(repo.importMiFitness(earlier))
+        assertEquals(MiMatchState.CONFLICT, preview(overlap).items.single().state)
+        val gymRow = SessionHr(gym.id, from - 5 * MIN, to, HrState.NONE, fetchedAt = to, miFitness = gymData)
+        val snapshot = dao.backupSnapshot()
+        dao.importBackup(snapshot.copy(sessionHr = snapshot.sessionHr + gymRow), true)
+        assertTrue(dao.sessionHrOnce().count { it.miFitness != null } <= 1)
+        dao.importBackup(snapshot, true)
+        dao.deleteSessionWithLogs(gym.id)
+        dao.importBackup(snapshot.copy(sessions = listOf(strength), sessionHr = listOf(gymRow)), false)
+        assertNotNull(row().miFitness)
+        assertNull(dao.sessionHr(gym.id)?.miFitness)
+    }
+
+    @Test fun relabelledExerciseCannotShowSwimReadingsOnEitherScreen() = runBlocking {
+        assertTrue(repo.importMiFitness(preview(first)))
+        val bike = pool.copy(modalityId = "cycling")
+        suspend fun hidden() {
+            assertEquals(initial, repo.sessionHr(swim.id).first())
+            assertEquals(initial, repo.allSessionHr.first().single { it.sessionId == swim.id })
+            assertEquals(MiMatchState.NO_MATCH, preview(first).items.single().state)
+        }
+        val backup = dao.backupSnapshot()
+        repo.saveExerciseEdits(pool, bike)
+        hidden()
+        repo.saveExerciseEdits(bike, pool)
+        assertNotNull(repo.sessionHr(swim.id).first()?.miFitness)
+        dao.importBackup(backup.copy(exercises = listOf(bike)), false)
+        hidden()
+        dao.importBackup(backup, true)
+        dao.upsert(bike.copy(id = "ride"))
+        assertTrue(dao.mergeExercise(pool.id, "ride"))
+        hidden()
+    }
+
+    @Test fun importedSummaryKeepsAnOlderUnreadWorkoutEligibleForItsFirstPass() = runBlocking {
+        clocks.pass(10 * DAY_MS)
+        assertTrue(repo.importMiFitness(preview(summary)))
+        source.answer = { everyMinute(it, 139) }
+        fill.pass()
+        val row = requireNotNull(dao.sessionHr(gym.id))
+        assertEquals(HrState.FILLED, row.state)
+        assertEquals(139, row.avgHr)
+        assertEquals(123, row.miFitness?.average)
     }
 }

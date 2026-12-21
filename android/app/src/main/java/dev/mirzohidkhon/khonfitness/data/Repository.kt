@@ -396,8 +396,15 @@ class KhonRepository(
     suspend fun importMiFitness(preview: MiPreview): Boolean =
         dao.importMiFitness(preview, zone, clocks) { generation }
 
-    fun sessionHr(sessionId: String): Flow<SessionHr?> = dao.sessionHrFlow(sessionId)
-    val allSessionHr: Flow<List<SessionHr>> = dao.allSessionHr()
+    fun sessionHr(sessionId: String): Flow<SessionHr?> =
+        combine(dao.sessionHrFlow(sessionId), dao.swimSessionIds()) { row, swims ->
+            row?.forCurrentSport(sessionId in swims)
+        }
+
+    val allSessionHr: Flow<List<SessionHr>> = combine(dao.allSessionHr(), dao.swimSessionIds()) { rows, swims ->
+        val ids = swims.toSet()
+        rows.map { it.forCurrentSport(it.sessionId in ids) }
+    }
     /** A session with its logs, then its origin, under the origin lock. */
     suspend fun deleteSession(sessionId: String) {
         originLock.withLock {

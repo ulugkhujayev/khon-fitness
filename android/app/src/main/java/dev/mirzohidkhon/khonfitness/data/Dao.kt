@@ -434,13 +434,23 @@ interface KhonDao {
     @Query("SELECT id FROM exercises WHERE modalityId = 'swim' AND kind = 'cardio'")
     suspend fun swimExerciseIds(): List<String>
 
+    @Query("SELECT s.id FROM sessions s JOIN exercises e ON s.exerciseId = e.id " +
+        "WHERE s.itemType = 'cardio' AND e.kind = 'cardio' AND e.modalityId = 'swim'")
+    fun swimSessionIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM session_hr WHERE miFitness IS NOT NULL AND state != 'off'")
+    suspend fun miFitnessRows(): List<SessionHr>
+
     @Transaction suspend fun previewMiFitness(input: List<MiWorkout>, zone: ZoneId, now: Long, generation: Long): MiPreview {
         val sessions = sessionsOnce().filter { session ->
             val start = session.timedFrom ?: return@filter false
             input.any { spanMs(it.fromMs, start) in -60_000L..60_000L }
         }
-        val rows = sessions.mapNotNull { sessionHr(it.id) }
-        return planMiFitness(input, sessions, swimExerciseIds().toSet(), rows, zone, now, generation)
+        val rows = miFitnessRows().associateByTo(mutableMapOf()) { it.sessionId }
+        for (session in sessions) if (session.id !in rows) {
+            sessionHr(session.id)?.let { rows[session.id] = it }
+        }
+        return planMiFitness(input, sessions, swimExerciseIds().toSet(), rows.values.toList(), zone, now, generation)
     }
 
     @Transaction suspend fun importMiFitness(
@@ -456,7 +466,11 @@ interface KhonDao {
             val session = requireNotNull(item.session)
             val range = requireNotNull(hrWindow(session, current.zone))
             val previous = current.previous[session.id]
-            val row = previous ?: hrRow(session.id, range, readHeart(emptyList(), range), now, null)
+            val row = previous ?: SessionHr(
+                session.id, range.fromMs, range.toMs,
+                if (fillDue(range.toMs, now)) HrState.WAITING else HrState.NONE,
+                fetchedAt = now,
+            )
             row.copy(miFitness = item.workout)
         }
         upsertSessionHrs(rows)
@@ -765,7 +779,9 @@ interface KhonDao {
         val newSessions = b.sessions.filter { it.id !in localSessions }.associateBy { it.id }
         val incoming = importedHr(b.sessionHr, newSessions.keys)
         val swims = if (incoming.any { it.miFitness != null }) swimExerciseIds().toSet() else emptySet()
-        upsertSessionHrs(incoming.map { row -> row.validateSupplement(newSessions.getValue(row.sessionId), swims) })
+        val checked = incoming.map { row -> row.validateSupplement(newSessions.getValue(row.sessionId), swims) }
+        val existing = if (replace || checked.none { it.miFitness != null }) emptyList() else miFitnessRows()
+        upsertSessionHrs(withoutConflictingMinutes(checked, existing))
         upsertBodyweights(b.bodyweights); upsertWeekPlan(b.weekPlan); upsertOverrides(b.overrides)
         upsertStretches(b.stretches); upsertStretchRoutines(b.stretchRoutines); upsertRoutineStretches(b.routineStretches)
         upsertStretchSessions(b.stretchSessions); b.eatingWindow?.let { upsert(it) }; upsertWindowDays(b.windowDays)

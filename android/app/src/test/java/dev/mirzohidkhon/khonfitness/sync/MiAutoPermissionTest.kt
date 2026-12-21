@@ -48,4 +48,13 @@ class MiAutoPermissionTest {
         assertEquals("android.permission.BIND_JOB_SERVICE", service.permission)
         assertTrue(JobService::class.java.isAssignableFrom(Class.forName(service.name)))
     }
+
+    @Test fun theReaderCanCheckForInteractiveWindowsCoveringAGesture() {
+        val service = manager.getServiceInfo(ComponentName(app, "${app.packageName}.sync.MiChartService"), PackageManager.GET_META_DATA)
+        requireNotNull(service.loadXmlMetaData(manager, AccessibilityService.SERVICE_META_DATA)).use { xml ->
+            while (xml.next() != XmlPullParser.START_TAG) Unit
+            val flags = xml.getAttributeIntValue("http://schemas.android.com/apk/res/android", "accessibilityFlags", 0)
+            assertEquals(android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS, flags)
+        }
+    }
 }

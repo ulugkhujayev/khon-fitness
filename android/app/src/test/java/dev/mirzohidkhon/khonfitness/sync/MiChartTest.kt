@@ -33,7 +33,7 @@ class MiChartTest {
     private val from = at(9, 57, date)
     private val to = from + 33 * MIN
     private val workout = Session("work", date.iso(), from, to, ItemType.PROGRAM, timedFrom = from, timedTo = to)
-    private val target = miSyncWork(listOf(workout), emptySet(), emptyList(), TEST_ZONE, to + MIN, 0).scans.single()
+    private val target = miSyncWork(listOf(workout), emptySet(), emptyList(), TEST_ZONE, to + MIN, 0) { 300 }.scans.single()
     private val other = chart.copy(labels = chart.labels.map { if (it.text == "04/18/2025") it.copy(text = "04/19/2025") else it })
 
     private fun selection(time: String = "10:00", bpm: Int = 122) = chart.copy(labels = chart.labels + listOf(
@@ -75,7 +75,9 @@ class MiChartTest {
         assertNull(history.homeAction())
     }
 
-    private class Screen(var current: MiScreen?, val respond: (MiTouch) -> MiScreen?) : MiPort {
+    private class Screen(
+        var current: MiScreen?, private val unselected: MiScreen? = null, val respond: (MiTouch) -> MiScreen?,
+    ) : MiPort {
         val gestures = mutableListOf<MiTouch>()
         var inspect: (() -> Unit)? = null
         override fun screen(): MiScreen? {
@@ -84,8 +86,9 @@ class MiChartTest {
         }
         override suspend fun gesture(expected: MiScreen, touch: MiTouch): Boolean {
             if (current != expected) return false
+            val clear = unselected != null && current != unselected && touch == gestures.lastOrNull()
             gestures += touch
-            current = respond(touch)
+            current = if (clear) unselected else respond(touch)
             return true
         }
     }
@@ -93,7 +96,7 @@ class MiChartTest {
     @Test fun automaticLaunchFindsTheDayAndCommitsOnlyConfirmedSelections() = runBlocking {
         val plot = requireNotNull(chart.plot())
         var page = 0
-        val phone = Screen(null) { touch ->
+        val phone = Screen(null, chart) { touch ->
             when (page++) {
                 0 -> tile
                 1 -> other
@@ -119,7 +122,8 @@ class MiChartTest {
         assertEquals(1, launches)
         assertEquals(listOf(home.homeAction(), tile.homeAction(), other.plot()!!.dateTap, history.calendarAction(date)),
             phone.gestures.take(4))
-        assertEquals(target.minutes.map { plot.x(it) }.distinct(), phone.gestures.drop(4).map { it.x })
+        assertEquals(target.minutes.map { plot.x(it) }.distinct(), phone.gestures.drop(4).map { it.x }.distinct())
+        assertEquals(4, phone.gestures.drop(4).zipWithNext().count { it.first == it.second })
     }
 
     @Test fun interruptionAfterAReadingLeavesNoPartialCommit() = runBlocking {
@@ -162,12 +166,13 @@ class MiChartTest {
 
     @Test fun waitForTheClockLabelWhenAndroidUpdatesPulseFirst() = runBlocking {
         val plot = requireNotNull(chart.plot())
-        val phone = Screen(chart) { touch ->
+        val phone = Screen(chart, chart) { touch ->
             if (touch.x == plot.x(610)) selection("10:10").let { it.copy(labels = it.labels.dropLast(1)) } else chart
         }
         var frames = 0
         val result = MiChartRun(phone) {
-            if (phone.gestures.lastOrNull()?.x == plot.x(610) && ++frames >= 2) phone.current = selection("10:10")
+            if (phone.gestures.lastOrNull()?.x == plot.x(610) && phone.gestures.count { it.x == plot.x(610) } == 1 &&
+                ++frames >= 2) phone.current = selection("10:10")
         }.read(target, null, { true }) {
             assertEquals(mapOf(610 to 122), it)
             it.size
@@ -183,5 +188,64 @@ class MiChartTest {
         }
         val result = MiChartRun(phone) { elapsed += it }.read(target, { true }, { true }) { error("Unexpected save") }
         assertEquals(MiSyncStatus.INTERRUPTED, result.status)
+    }
+
+    @Test fun aNewMinuteCannotReuseThePreviousPulseWhileTheSecondLabelArrives() = runBlocking {
+        val plot = requireNotNull(chart.plot())
+        val x = plot.x(601)
+        val old = selection("10:00", 122)
+        val pending = selection("10:01", 122)
+        val done = selection("10:01", 137)
+        var afterTouch = 0L
+        var count = 0
+        val phone = Screen(old) { move ->
+            afterTouch = 0
+            if (move.x == x) {
+                count++
+                when (count) {
+                    1 -> pending
+                    2 -> chart
+                    else -> done
+                }
+            } else chart
+        }
+        val result = MiChartRun(phone) { ms ->
+            afterTouch += ms
+            if (count == 1 && afterTouch >= 250) phone.current = done
+        }.read(target.copy(minutes = listOf(601)), null, { true }) {
+            assertEquals(mapOf(601 to 137), it)
+            it.size
+        }
+        assertEquals(MiResult(MiSyncStatus.SAVED, 1), result)
+        assertEquals(3, count)
+    }
+
+    @Test fun aPartialOrAmbiguousSelectionIsNotAnEmptyChart() = runBlocking {
+        val plot = requireNotNull(chart.plot())
+        val pair = selection()
+        val duplicate = pair.labels + MiLabel("133 BPM", 323, 666, 529, 566)
+        for (fields in listOf(pair.labels.dropLast(1), chart.labels + pair.labels.last(), duplicate)) {
+            val stuck = chart.copy(labels = fields)
+            assertNull(stuck.tip(plot))
+            assertTrue(stuck.hasSelection(plot))
+            val phone = Screen(stuck) { selection("10:01") }
+            val result = MiChartRun(phone) {}.read(target.copy(minutes = listOf(601)), null, { true }) {
+                error("Labels never cleared")
+            }
+            assertEquals(MiSyncStatus.NO_READINGS, result.status)
+            assertEquals(2, phone.gestures.size)
+        }
+    }
+
+    @Test fun anOldPulseWhichReturnsDuringClearingCancelsTheCapture() = runBlocking {
+        val phone = Screen(selection()) { chart }
+        var sinceTouch = 0L
+        val result = MiChartRun(phone) { ms ->
+            if (phone.gestures.isNotEmpty()) {
+                sinceTouch += ms
+                if (sinceTouch >= 200L) phone.current = selection("10:01")
+            }
+        }.read(target.copy(minutes = listOf(601)), null, { true }) { error("Late callback") }
+        assertEquals(MiSyncStatus.NO_READINGS, result.status)
     }
 }

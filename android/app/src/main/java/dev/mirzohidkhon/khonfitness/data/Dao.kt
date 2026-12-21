@@ -441,16 +441,19 @@ interface KhonDao {
     @Query("SELECT * FROM session_hr WHERE miFitness IS NOT NULL AND state != 'off'")
     suspend fun miFitnessRows(): List<SessionHr>
 
-    @Transaction suspend fun pendingMiSync(zone: ZoneId, now: Long, generation: Long): MiSyncWork =
-        miSyncWork(sessionsOnce(), swimExerciseIds().toSet(), sessionHrOnce(), zone, now, generation)
+    @Transaction suspend fun pendingMiSync(
+        zone: ZoneId, now: Long, generation: Long, offsets: WorkoutOffsets?,
+    ): MiSyncWork = miSyncWork(sessionsOnce(), swimExerciseIds().toSet(), sessionHrOnce(), zone, now, generation) {
+        offsets?.minutes(it)
+    }
 
     @Transaction suspend fun saveMiScan(
         scan: MiScan, values: Map<Int, Int>, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
-        allowed: () -> Boolean,
+        offsets: WorkoutOffsets?, allowed: () -> Boolean,
     ): Int {
         if (!allowed()) return 0
         val request = scan.selected(values) ?: return 0
-        val current = pendingMiSync(zone(), clocks.wallMs(), generation())
+        val current = pendingMiSync(zone(), clocks.wallMs(), generation(), offsets)
         if (scan !in current.scans) return 0
         val preview = previewMiFitness(listOf(request), scan.zone, clocks.wallMs(), scan.generation)
         val match = preview.items.singleOrNull() ?: return 0
@@ -500,12 +503,17 @@ interface KhonDao {
      * session exists, its range ([hrWindow]) in the [zone] read in this transaction is the range read, and its row is
      * still [from], including any supplemental readings saved since the last fetch. Returns whether it wrote.
      */
-    @Transaction suspend fun commitSessionHr(row: SessionHr, from: SessionHr?, zone: () -> ZoneId, current: () -> Boolean): Boolean {
+    @Transaction suspend fun commitSessionHr(
+        row: SessionHr, from: SessionHr?, zone: () -> ZoneId, target: Session?, current: () -> Boolean,
+    ): Boolean {
         if (!current()) return false
         val session = session(row.sessionId) ?: return false
+        if (target != null) {
+            if (session != target) return false
+            if (session.itemType == ItemType.CARDIO && session.exerciseId !in swimExerciseIds()) return false
+        }
         if (hrWindow(session, zone()) != HrRange(row.fromMs, row.toMs)) return false
-        val now = sessionHr(row.sessionId)
-        if (now != from) return false
+        if (sessionHr(row.sessionId) != from || !current()) return false
         upsertSessionHr(row)
         return true
     }

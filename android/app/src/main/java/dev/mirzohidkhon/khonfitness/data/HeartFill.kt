@@ -167,8 +167,12 @@ class HeartFill(
         val currentZone = zone()
         val range = hrWindow(session, currentZone) ?: return@withLock HrReread.NO_RANGE
         val from = dao.sessionHr(sessionId)
-        suspend fun isSwim() = session.itemType == ItemType.CARDIO &&
-            session.exerciseId?.let { dao.exercise(it)?.modalityId } == "swim"
+        suspend fun isSwim(): Boolean {
+            if (session.itemType != ItemType.CARDIO) return false
+            val id = session.exerciseId ?: return false
+            if (trigger == Trigger.PASS) return dao.exercise(id)?.modalityId == "swim"
+            return id in dao.swimExerciseIds()
+        }
         when (trigger) {
             Trigger.PASS -> if (from != null && from.state != HrState.WAITING || !fillDue(range.toMs, clocks.wallMs())) return@withLock HrReread.DROPPED
             Trigger.SWIM_REVIEW -> {
@@ -216,8 +220,9 @@ class HeartFill(
             if (from.state == fresh.state) return@withLock HrReread.DROPPED
             from.copy(state = fresh.state, fetchedAt = fresh.fetchedAt)
         } else fresh
+        val target = session.takeIf { trigger == Trigger.AUTOMATIC || trigger == Trigger.SWIM_REVIEW }
         val wrote = try {
-            dao.commitSessionHr(row, from, zone) { current() && generation() == began }
+            dao.commitSessionHr(row, from, zone, target) { current() && generation() == began }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

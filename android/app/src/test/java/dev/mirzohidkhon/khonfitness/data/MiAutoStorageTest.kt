@@ -32,14 +32,17 @@ class MiAutoStorageTest {
     private lateinit var dao: KhonDao
     private lateinit var repo: KhonRepository
     private lateinit var fill: HeartFill
+    private val offsets = WorkoutOffsets(ApplicationProvider.getApplicationContext<Application>()
+        .getSharedPreferences("workout_offsets", 0))
 
     @Before fun setup() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KhonDatabase::class.java).build()
         dao = db.dao()
-        repo = KhonRepository(dao, clocks = clock, zone = { zone })
+        repo = KhonRepository(dao, clocks = clock, zone = { zone }, workoutOffsets = offsets)
         fill = repo.heartFill(source, scope)
         dao.upsert(Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim"))
         dao.upsertSessions(listOf(swim, gym))
+        for (session in listOf(swim, gym)) offsets.remember(session, java.time.ZoneOffset.ofHours(5))
     }
 
     @After fun close() {
@@ -163,6 +166,27 @@ class MiAutoStorageTest {
         assertEquals(HrReread.DROPPED, fill.refreshMissing(swim.id) { true })
     }
 
+    @Test fun automaticReadRechecksTheSessionAndSwimExerciseBeforeWriting() = runBlocking {
+        val pool = requireNotNull(dao.exercise("pool"))
+        source.answer = { everyMinute(it) }
+        suspend fun heldRead(change: suspend () -> Unit) = coroutineScope {
+            source.hold()
+            val pending = async { fill.refreshMissing(swim.id) { true } }
+            withTimeout(5_000) { source.reached.await() }
+            change()
+            source.release()
+            pending.await()
+        }
+        for (other in listOf(pool.copy(modalityId = "bike"), pool.copy(kind = Kind.STRENGTH))) {
+            assertEquals(HrReread.DROPPED, heldRead { dao.upsert(other) })
+            assertNull(dao.sessionHr(swim.id))
+            dao.upsert(pool)
+        }
+        assertEquals(HrReread.DROPPED, heldRead { dao.upsert(swim.copy(note = "changed")) })
+        assertNull(dao.sessionHr(swim.id))
+        assertEquals(HrReread.FILLED, heldRead { dao.upsert(pool.copy(name = "Renamed")) })
+    }
+
     @Test fun disableDuringReadOrRemoveBeforeSavePreventsProviderCommit() = runBlocking {
         var enabled = true
         source.answer = { everyMinute(it) }
@@ -190,8 +214,10 @@ class MiAutoStorageTest {
         suspend fun place(date: LocalDate, h: Int, m: Int) {
             val from = date.atTime(h, m).atZone(zone).toInstant().toEpochMilli()
             clock.wall = from + 90 * MIN
-            dao.upsert(swim.copy(date = date.iso(), startedAt = from, finishedAt = clock.wall,
-                timedFrom = from, timedTo = from + 40 * MIN))
+            val workout = swim.copy(date = date.iso(), startedAt = from, finishedAt = clock.wall,
+                timedFrom = from, timedTo = from + 40 * MIN)
+            offsets.remember(workout, zone.rules.getOffset(java.time.Instant.ofEpochMilli(from)))
+            dao.upsert(workout)
         }
         place(LocalDate.of(2025, 12, 31), 23, 40)
         val both = repo.pendingMiSync().scans
@@ -208,5 +234,52 @@ class MiAutoStorageTest {
     @Test fun aShortRecordedWorkoutStillOwnsItsTime() = runBlocking {
         dao.upsert(swim.copy(id = "brief", timedFrom = start + 11 * MIN, timedTo = start + 12 * MIN, exerciseId = "bike"))
         assertFalse(611 in scan().minutes)
+    }
+
+    @Test fun theFirstScanCannotMoveAnEarlierWorkoutFromUtcPlusFiveToPlusSix() = runBlocking {
+        zone = ZoneId.of("Asia/Bishkek")
+        val pending = repo.pendingMiSync()
+        assertEquals(setOf(swim.id, gym.id), pending.providerIds.toSet())
+        assertTrue(pending.scans.isEmpty())
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun aKnownStartOffsetSurvivesRestartButCannotTransferToAnotherWorkoutOrBeAssumed() = runBlocking {
+        val target = scan()
+        val restarted = WorkoutOffsets(ApplicationProvider.getApplicationContext<Application>()
+            .getSharedPreferences("workout_offsets", 0))
+        assertEquals(300, restarted.minutes(swim))
+        assertNull(restarted.minutes(swim.copy(startedAt = start + MIN)))
+        restarted.remove(swim.id)
+        assertTrue(repo.pendingMiSync().missingOffsets.contains(swim))
+        assertEquals(0, repo.saveMiScan(target, mapOf(610 to 118)) { true })
+        repo.saveWorkoutOffset(swim, java.time.ZoneOffset.ofHours(5)) { false }
+        assertNull(restarted.minutes(swim))
+        repo.saveWorkoutOffset(swim, java.time.ZoneOffset.ofHours(5)) { true }
+        assertEquals(target, scan())
+        repo.deleteSession(swim.id)
+        assertNull(restarted.minutes(swim))
+    }
+
+    @Test fun bothKindsOfNewWorkoutKeepTheirStartOffsetAfterThePhoneClockChanges() = runBlocking {
+        dao.upsertPrograms(listOf(Program("p", "Lifts")))
+        val program = requireNotNull(repo.startProgramSession("p", day))
+        assertEquals(300, offsets.minutes(program))
+        val local = repo.startCardioSession(Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim"), day)
+        zone = ZoneId.of("Asia/Bishkek")
+        assertEquals(300, offsets.minutes(local))
+        assertEquals(300, offsets.minutes(program))
+        repo.resetToSeed()
+        assertNull(offsets.minutes(program))
+        assertNull(offsets.minutes(local))
+    }
+
+    @Test fun verifiedSupplementsCanAnchorALegacyWorkoutButAConflictingStartOffsetCannot() = runBlocking {
+        val target = scan()
+        assertEquals(1, repo.saveMiScan(target, mapOf(610 to 114)) { true })
+        offsets.clear()
+        assertEquals(300, scan().source.offsetMinutes)
+        offsets.remember(swim, java.time.ZoneOffset.ofHours(6))
+        assertTrue(repo.pendingMiSync().scans.isEmpty())
     }
 }

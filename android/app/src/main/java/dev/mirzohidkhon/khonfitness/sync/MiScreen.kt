@@ -92,13 +92,18 @@ internal data class MiScreen(val window: Int, val width: Int, val height: Int, v
             .takeIf { it.y > latest.bottom + width / 4 }
     }
 
+    // Mi Fitness can report the selected labels with an inverted vertical rectangle.
+    private fun selectionFields(plot: MiPlot) = labels.filter { label ->
+        (label.visible || label.top > label.bottom) && label.left >= 0 && label.right <= width &&
+            label.right - label.left in 1..width / 2 &&
+            minOf(label.top, label.bottom) > plot.top && maxOf(label.top, label.bottom) < plot.bottom &&
+            (timePattern.matches(label.text) || bpmPattern.matches(label.text))
+    }.distinct()
+
+    fun hasSelection(plot: MiPlot) = selectionFields(plot).isNotEmpty()
+
     fun tip(plot: MiPlot): MiTip? {
-        // Mi Fitness can report the selected labels with an inverted vertical rectangle.
-        val tips = labels.filter { label ->
-            (label.visible || label.top > label.bottom) && label.left >= 0 && label.right <= width &&
-                label.right - label.left in 1..width / 2 &&
-                minOf(label.top, label.bottom) > plot.top && maxOf(label.top, label.bottom) < plot.bottom
-        }.distinct()
+        val tips = selectionFields(plot)
         val bpm = tips.singleOrNull { bpmPattern.matches(it.text) } ?: return null
         val minute = tips.singleOrNull { timePattern.matches(it.text) } ?: return null
         if (abs(minute.x - bpm.x) > width / 20 || abs(minute.y - bpm.y) > height / 16) return null

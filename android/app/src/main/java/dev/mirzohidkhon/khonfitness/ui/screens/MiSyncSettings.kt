@@ -47,6 +47,7 @@ private fun MiSyncState.result() = when (status) {
     MiSyncStatus.UP_TO_DATE -> "Up to date"
     MiSyncStatus.INTERRUPTED -> "Scan stopped"
     MiSyncStatus.UNSUPPORTED -> "Unrecognized Mi Fitness layout"
+    MiSyncStatus.UNVERIFIED_TIME -> "Workout time unverified"
     MiSyncStatus.FAILED -> "Check failed"
 }
 
@@ -139,9 +140,10 @@ internal fun MiSyncSettings(
 @Composable
 private fun Disclosure(onCancel: () -> Unit, onEnable: () -> Unit) {
     val style = MaterialTheme.typography.bodyMedium
-    Text("After setup, Khon automatically reads heart rate from Health Connect for saved swims and gym sessions. With permission, it also checks in the background.", style = style)
-    Text("For missing readings, Khon may open Mi Fitness while Khon is on screen or use Mi Fitness when it is open.", style = style)
-    Text("Khon uses Accessibility to read the Health screen, calendar and heart rate chart in Mi Fitness. It scrolls and taps them automatically on screen. Leave Mi Fitness to stop the scan.", style = style)
+    Text("Khon reads heart rate from Health Connect for saved swims and gym sessions, including in the background if allowed. If Health Connect already allows exercise access, Khon can check original workout times.", style = style)
+    Text("For missing readings, Khon may open Mi Fitness while Khon is on screen or use it if already open.", style = style)
+    Text("Khon reads screen content only from Mi Fitness. It uses Accessibility to read the Health screen, calendar and heart rate chart. It scrolls and taps automatically on screen. Leave Mi Fitness to stop the scan.", style = style)
+    Text("Android shares window positions so Khon can stop if another window covers a tap.", style = style)
     Text("Khon saves only matching times and readings on this phone. Mi Fitness controls its own cloud settings.", style = style)
     PrimaryButton("Turn on", onClick = onEnable)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton("Cancel", color = K.Muted, onClick = onCancel) }
@@ -153,6 +155,12 @@ private fun SyncStatus(state: MiSyncState, health: HcStatus, error: String?, onS
     Column {
         Text(state.result() ?: "Sync is on", live, style = MaterialTheme.typography.titleMedium)
         state.lastCheck()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = K.Muted) }
+        if (state.status == MiSyncStatus.UNVERIFIED_TIME) {
+            Text(
+                "Khon skips a chart if it cannot confirm the workout time zone. Health Connect can still supply timestamped readings.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         if (error != null) GroupFooter(error, live, error = true)
     }
     Column {

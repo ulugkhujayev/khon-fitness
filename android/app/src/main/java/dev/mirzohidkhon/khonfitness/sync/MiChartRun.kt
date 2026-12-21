@@ -76,22 +76,45 @@ internal class MiChartRun(private val port: MiPort, private val pause: suspend (
 
         pause(400)
         val values = mutableMapOf<Int, Int>()
+        var previousTap: MiTouch? = null
         for (x in scan.minutes.map(plot::x).distinct()) {
-            val before = fresh() ?: return interrupted
-            if (!allowed() || !port.gesture(before, MiTouch(x, plot.y))) return interrupted
-            // Android can deliver the pulse and clock in separate content updates.
-            var previous: MiTip? = null
-            for (wait in listOf(145L, 75L, 85L)) {
-                pause(wait)
-                val observed = fresh() ?: return interrupted
-                val tip = observed.tip(plot)
-                if (tip != null && previous == tip && tip != before.tip(plot) &&
-                    tip.minute in scan.minutes && plot.near(tip.minute, x)) {
-                    if (values.getOrPut(tip.minute) { tip.bpm } != tip.bpm) return interrupted
-                    break
+            val tap = MiTouch(x, plot.y)
+            var before = fresh() ?: return interrupted
+            // The two labels change independently. Require both to disappear before a new selection.
+            if (before.hasSelection(plot)) {
+                var cleared = false
+                for (attempt in 1..2) {
+                    if (!allowed() || !port.gesture(before, previousTap ?: tap)) return interrupted
+                    pause(150)
+                    val first = fresh() ?: return interrupted
+                    pause(90)
+                    before = fresh() ?: return interrupted
+                    if (!before.hasSelection(plot)) {
+                        if (first.hasSelection(plot)) {
+                            pause(90)
+                            before = fresh() ?: return interrupted
+                            if (before.hasSelection(plot)) return interrupted
+                        }
+                        cleared = true
+                        break
+                    }
                 }
-                previous = tip
+                if (!cleared) return if (values.isEmpty()) MiResult(MiSyncStatus.NO_READINGS) else interrupted
             }
+            if (!allowed() || !port.gesture(before, tap)) return interrupted
+            previousTap = tap
+            pause(165)
+            val first = fresh() ?: return interrupted
+            pause(150)
+            val second = fresh() ?: return interrupted
+            val tip = second.tip(plot) ?: continue
+            if (tip != first.tip(plot)) {
+                pause(100)
+                val last = fresh() ?: return interrupted
+                if (last.tip(plot) != tip) continue
+            }
+            if (tip.minute !in scan.minutes || !plot.near(tip.minute, x)) continue
+            if (values.getOrPut(tip.minute) { tip.bpm } != tip.bpm) return interrupted
         }
         if (fresh() == null) return interrupted
         if (values.isEmpty()) return MiResult(MiSyncStatus.NO_READINGS)

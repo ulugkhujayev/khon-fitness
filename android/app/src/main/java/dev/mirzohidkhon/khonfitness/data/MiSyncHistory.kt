@@ -23,10 +23,14 @@ data class MiScan(
     }
 }
 
-data class MiSyncWork(val providerIds: List<String>, val scans: List<MiScan>)
+data class MiSyncWork(
+    val providerIds: List<String>, val scans: List<MiScan>, val missingOffsets: List<Session> = emptyList(),
+    val unverifiedTime: Boolean = false,
+)
 
 internal fun miSyncWork(
     sessions: List<Session>, swimIds: Set<String>, rows: List<SessionHr>, zone: ZoneId, now: Long, generation: Long,
+    offsetMinutes: (Session) -> Int?,
 ): MiSyncWork {
     if (sessions.any { !it.finished }) return MiSyncWork(emptyList(), emptyList())
     val byId = rows.associateBy { it.sessionId }
@@ -40,6 +44,8 @@ internal fun miSyncWork(
     }.toMap()
     val provider = mutableListOf<String>()
     val scans = mutableListOf<MiScan>()
+    val missingOffsets = mutableListOf<Session>()
+    var unverifiedTime = false
     for (s in sessions.sortedByDescending { it.timedTo }) {
         val range = hrWindow(s, zone) ?: continue
         if (!fillDue(range.toMs, now) || requireNotNull(s.finishedAt) > now) continue
@@ -57,9 +63,15 @@ internal fun miSyncWork(
         val start = Instant.ofEpochMilli(bounds.fromMs).atZone(zone)
         val end = Instant.ofEpochMilli(bounds.toMs - 1).atZone(zone)
         val offset = start.offset.totalSeconds / 60
-        if (start.offset != end.offset || start.offset.totalSeconds % 60 != 0) continue
         val previous = row?.miFitness
-        if (previous != null && (previous.sport != sport || previous.offsetMinutes != offset || !previous.fits(s, range))) continue
+        if (previous != null && (previous.sport != sport || !previous.fits(s, range))) continue
+        val recorded = offsetMinutes(s)
+        if (previous == null && recorded == null) missingOffsets += s
+        if (start.offset != end.offset || start.offset.totalSeconds % 60 != 0 ||
+            (recorded ?: previous?.offsetMinutes) != offset || previous != null && previous.offsetMinutes != offset) {
+            unverifiedTime = true
+            continue
+        }
         // Round both ends down for the second-precision interchange format. Test full minutes against the original clocks.
         val source = previous ?: MiWorkout(sport, bounds.fromMs / 1000 * 1000, bounds.toMs / 1000 * 1000, offset)
         val lower = maxOf(source.fromMs, bounds.fromMs)
@@ -69,10 +81,13 @@ internal fun miSyncWork(
             .filter { time -> time !in claimed && others.none { it.fromMs < time + MINUTE && it.toMs > time } }
         for ((day, times) in slots.groupBy { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }) {
             val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
-            if (day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - midnight != DAY_MS) continue
+            if (day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - midnight != DAY_MS) {
+                unverifiedTime = true
+                continue
+            }
             val minutes = times.map { ((it - midnight) / MINUTE).toInt() }
             scans += MiScan(s, source, day, minutes, zone, generation)
         }
     }
-    return MiSyncWork(provider, scans)
+    return MiSyncWork(provider, scans, missingOffsets, unverifiedTime)
 }

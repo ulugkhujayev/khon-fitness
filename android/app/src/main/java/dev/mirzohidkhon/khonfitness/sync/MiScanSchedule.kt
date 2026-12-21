@@ -17,10 +17,14 @@ internal class MiScanSchedule(private val prefs: SharedPreferences) {
         val byKey = scans.associateBy(::key)
         val stale = prefs.all.keys.filter { it.startsWith("attempt.") && it !in byKey }
         if (stale.isNotEmpty()) prefs.edit().apply { stale.forEach { remove(it) } }.apply()
-        return byKey.filter { (key, scan) ->
+        return byKey.mapNotNull { (key, scan) ->
             val due = prefs.getLong(key, 0)
-            if (due == Long.MAX_VALUE) !hasReadings(scan) else spanMs(now, due) !in 1..DAY_MS
-        }.values.sortedBy(::hasReadings)
+            when {
+                due == Long.MAX_VALUE -> if (hasReadings(scan)) null else scan to 0L
+                spanMs(now, due) in 1..DAY_MS -> null
+                else -> scan to due
+            }
+        }.sortedWith(compareBy({ it.second }, { hasReadings(it.first) })).map { it.first }
     }
 
     private fun hasReadings(scan: MiScan): Boolean {

@@ -38,6 +38,10 @@ class MiSyncJob : JobService() {
     internal companion object {
         const val ID = 3817
 
+        fun scheduled(context: Context): Boolean = runCatching {
+            context.getSystemService(JobScheduler::class.java).getPendingJob(ID) != null
+        }.getOrDefault(false)
+
         fun schedule(context: Context, enabled: Boolean): Boolean = runCatching {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             val existing = scheduler.getPendingJob(ID)

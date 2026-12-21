@@ -88,7 +88,12 @@ class MiSyncSettingsTest {
     @Test fun consentPrecedesSettingsAndOnlyExplicitHealthActionsRequestAccess() {
         screen()
         tap("Automatic sync")
-        for (text in listOf("saved swims", "background", "open Mi Fitness", "Accessibility", "calendar", "taps", "this phone", "cloud settings")) {
+        shot("disclosure")
+        for (text in listOf(
+            "saved swims", "background", "original workout times", "already allows exercise access",
+            "open Mi Fitness", "Accessibility", "calendar", "taps", "screen content only from Mi Fitness",
+            "window positions", "covers a tap", "this phone", "cloud settings",
+        )) {
             compose.onNodeWithText(text, substring = true).assertExists()
         }
         assertTrue(launches.isEmpty())
@@ -166,6 +171,22 @@ class MiSyncSettingsTest {
         compose.onNodeWithText("Reading Mi Fitness chart…").assertExists()
         tap("Turn off")
         assertEquals(listOf(true, false), changes)
+    }
+
+    @Test fun unverifiedTimeExplainsSkippedChartsAndKeepsAccessHints() {
+        state = state.copy(enabled = true, connected = true, bandConnectedAllowed = true,
+            status = MiSyncStatus.UNVERIFIED_TIME)
+        screen()
+        compose.onNodeWithText("On · Workout time unverified · Allow heart rate access").assertIsDisplayed()
+        shot("time-row")
+        tap("Automatic sync")
+        compose.onNodeWithText("Workout time unverified").assertIsDisplayed()
+        compose.onNodeWithText("skips a chart", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("workout time zone", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Health Connect can still supply timestamped readings", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Allow heart rate access").assertIsEnabled()
+        shot("time")
+        assertTrue(launches.isEmpty())
     }
 
     @Test fun showsLastOutcomeAndHandlesLossOfConnection() {

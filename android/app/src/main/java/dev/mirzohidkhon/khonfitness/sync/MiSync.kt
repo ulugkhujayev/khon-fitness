@@ -7,6 +7,9 @@ import dev.mirzohidkhon.khonfitness.KhonApp
 import dev.mirzohidkhon.khonfitness.band.MiFitness
 import dev.mirzohidkhon.khonfitness.data.HrReread
 import dev.mirzohidkhon.khonfitness.data.MiScan
+import dev.mirzohidkhon.khonfitness.data.Session
+import dev.mirzohidkhon.khonfitness.health.HealthImport
+import java.time.ZoneOffset
 import dev.mirzohidkhon.khonfitness.timer.TimerService
 import dev.mirzohidkhon.khonfitness.timer.TimerSnapshots
 import kotlinx.coroutines.*
@@ -22,6 +25,7 @@ internal interface MiSyncHost {
 }
 
 internal interface MiChartReader {
+    val interruption: Long
     fun onMiScreen(): Boolean
     fun readyForScan(): Boolean
     fun stop()
@@ -36,6 +40,7 @@ internal class MiSync(
     private val app: KhonApp,
     private val access: suspend () -> MiSyncAccess = { MiSyncAccess.read(app) },
     private val provider: suspend (String, () -> Boolean) -> HrReread = { id, valid -> app.heartFill.refreshMissing(id, valid) },
+    private val originalOffset: suspend (Session) -> ZoneOffset? = { HealthImport.originalOffset(app, it) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = app.getSharedPreferences("automatic_sync", Context.MODE_PRIVATE)
@@ -84,15 +89,16 @@ internal class MiSync(
     private suspend fun permissions(): MiSyncAccess {
         val granted = access()
         currentCoroutineContext().ensureActive()
-        val enabled = state.value.enabled
-        mutable.value = state.value.copy(
+        val previous = state.value
+        mutable.value = previous.copy(
             connected = reader != null,
             installed = granted.mi != MiFitness.ABSENT,
             bandConnectedAllowed = granted.mi == MiFitness.HOLDS_BAND,
-            heartGranted = granted.heart,
-            backgroundGranted = granted.background,
-            backgroundSupported = granted.supportsBackground,
-            scheduled = MiSyncJob.schedule(app, enabled && granted.canSchedule),
+            heartGranted = if (granted.checkFailed) previous.heartGranted else granted.heart,
+            backgroundGranted = if (granted.checkFailed) previous.backgroundGranted else granted.background,
+            backgroundSupported = if (granted.checkFailed) previous.backgroundSupported else granted.supportsBackground,
+            scheduled = if (previous.enabled && granted.checkFailed) MiSyncJob.scheduled(app)
+                else MiSyncJob.schedule(app, previous.enabled && granted.canSchedule),
         )
         return granted
     }
@@ -161,6 +167,42 @@ internal class MiSync(
 
     private fun timingWorkout() = TimerService.state.value != null || TimerSnapshots.exists(app)
 
+    private suspend fun checkProvider(ids: List<String>, access: MiSyncAccess, valid: () -> Boolean): MiSyncStatus? {
+        if (ids.isEmpty()) return null
+        if (access.checkFailed) return MiSyncStatus.FAILED
+        if (!access.heart || !access.canSchedule && foreground == null) return null
+        return withTimeoutOrNull(45_000) {
+            var status = MiSyncStatus.UP_TO_DATE
+            for (id in ids) {
+                if (!valid() || !access.canSchedule && foreground == null) return@withTimeoutOrNull MiSyncStatus.INTERRUPTED
+                when (provider(id, valid)) {
+                    HrReread.FAILED, HrReread.BAND_FAILED -> status = MiSyncStatus.FAILED
+                    HrReread.FILLED -> Unit
+                    else -> if (status != MiSyncStatus.FAILED) status = MiSyncStatus.NO_READINGS
+                }
+            }
+            status
+        } ?: MiSyncStatus.FAILED
+    }
+
+    private suspend fun recoverOffsets(sessions: List<Session>, valid: () -> Boolean) {
+        val generation = app.repo.generation
+        fun visible() = valid() && foreground != null && reader != null && app.repo.generation == generation && !timingWorkout()
+        withTimeoutOrNull(8_000) {
+            for (session in sessions) {
+                if (!visible()) break
+                if (HealthImport.workoutRecordIds(session).isEmpty()) continue
+                val offset = try {
+                    originalOffset(session)
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                } ?: continue
+                app.repo.saveWorkoutOffset(session, offset, ::visible)
+            }
+        }
+    }
+
     private suspend fun runCheck(token: Long, background: Boolean) {
         val job = currentCoroutineContext().job
         fun valid() = token == epoch && state.value.enabled && job.isActive
@@ -168,28 +210,31 @@ internal class MiSync(
         val previous = state.value.status
         try {
             val granted = permissions()
-            if (!valid() || background && !granted.canSchedule) return
+            if (!valid() || background && !granted.canSchedule && !granted.checkFailed) return
             if (!background && foreground == null && reader?.onMiScreen() != true) return
             if (timingWorkout() || app.repo.unfinishedSessionOnce() != null) return
             mutable.value = state.value.copy(status = MiSyncStatus.CHECKING)
             val work = app.repo.pendingMiSync()
-            if (granted.heart && (granted.canSchedule || foreground != null)) {
-                withTimeoutOrNull(45_000) {
-                    for (id in work.providerIds) {
-                        if (!valid() || !granted.canSchedule && foreground == null) break
-                        provider(id, ::valid)
-                    }
-                }
-            }
+            val result = checkProvider(work.providerIds, granted, ::valid)
             if (!valid()) return
-            val pending = app.repo.pendingMiSync()
-            if (background || pending.scans.isEmpty()) {
-                if (pending.scans.isEmpty() && work.providerIds.isNotEmpty() && granted.heart) {
-                    outcome(MiResult(MiSyncStatus.UP_TO_DATE))
+            var pending = app.repo.pendingMiSync()
+            if (!background && granted.mi != MiFitness.ABSENT && reader != null) {
+                if (granted.exercise && foreground != null && pending.missingOffsets.isNotEmpty()) {
+                    recoverOffsets(pending.missingOffsets, ::valid)
+                    pending = app.repo.pendingMiSync()
                 }
-                return
+                if (valid() && pending.scans.isNotEmpty()) visit(pending.scans, ::valid)
             }
-            if (granted.mi != MiFitness.ABSENT) visit(pending.scans, ::valid)
+            if (!valid() || state.value.status != MiSyncStatus.CHECKING) return
+            val gaps = pending.providerIds.isNotEmpty() || pending.scans.isNotEmpty() || pending.unverifiedTime
+            val status = when {
+                result == MiSyncStatus.FAILED || result == MiSyncStatus.INTERRUPTED -> result
+                !background && reader != null && granted.mi != MiFitness.ABSENT && pending.scans.isEmpty() &&
+                    pending.unverifiedTime -> MiSyncStatus.UNVERIFIED_TIME
+                result == MiSyncStatus.UP_TO_DATE && gaps -> MiSyncStatus.NO_READINGS
+                else -> result ?: return
+            }
+            outcome(MiResult(status))
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive()
             if (valid()) outcome(MiResult(MiSyncStatus.INTERRUPTED))
@@ -213,7 +258,9 @@ internal class MiSync(
             null
         } else foreground?.takeIf { it.canLaunch() } ?: return
         val generation = queue.first().generation
-        fun allowed() = valid() && reader === service && app.repo.generation == generation && TimerService.state.value == null
+        val began = service.interruption
+        fun allowed() = valid() && reader === service && service.interruption == began &&
+            app.repo.generation == generation && TimerService.state.value == null
         if (timingWorkout() || app.repo.unfinishedSessionOnce() != null || !allowed()) return
         if (host != null && (foreground !== host || !host.canLaunch())) return
         prefs.edit().putLong("lastVisit", now).apply()
@@ -233,7 +280,7 @@ internal class MiSync(
                 fun reading() = active.isActive && allowed()
                 val open = if (i == 0) host?.let { it::launchMiFitness } else null
                 service.read(scan, open, ::reading) { values ->
-                    app.repo.saveMiScan(scan, values) { reading() && service.onMiScreen() }
+                    app.repo.saveMiScan(scan, values) { reading() && service.onMiScreen() && reading() }
                 }
             } ?: MiResult(MiSyncStatus.INTERRUPTED)
             if (!valid()) return

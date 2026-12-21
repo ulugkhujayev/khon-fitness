@@ -640,12 +640,22 @@ up to three workout periods per visit. It defers other checks and retries
 missing data on later visits.
 
 The reader supports the English daily chart with month/day/year dates.
-It stops on unfamiliar screens. It needs a clock time and a pulse that
-stay together after a tap. It accepts a minute only if the entire minute
-belongs to one workout. It skips days with clock changes and preserves
-earlier readings. Review shows these minutes separately. A daily chart
-can have long gaps. Khon never estimates missing values or uses these
-minutes for workout averages or scores.
+Before each tap or swipe, Khon checks the positions of Android windows.
+It stops if another window covers the path. It reads screen text only
+from Mi Fitness. The previous time and pulse must disappear before Khon
+can accept another pair. The new pair must stay together after the tap.
+Khon keeps a minute only if it falls entirely inside one workout.
+
+Khon saves the time zone offset when a workout starts. For imported
+workouts, Khon uses the original offset when available. For older entries,
+it can check a matching Mi Fitness reading or the original Health Connect
+record. This check uses existing exercise access while Khon is open.
+Khon skips chart readings if it cannot confirm the offset or if the
+clock changed that day. Health Connect can still supply timed readings.
+
+Review shows daily readings separately. A daily chart can have long gaps.
+Khon keeps earlier readings. It never estimates missing values or uses
+daily readings for workout averages or scores.
 
 Khon stores the matching readings on this phone. It sends no health data
 over the network. Mi Fitness controls its own cloud settings. Khon never

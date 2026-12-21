@@ -3,8 +3,10 @@ package dev.mirzohidkhon.khonfitness.data
 import dev.mirzohidkhon.khonfitness.health.HealthImport
 import java.io.InputStream
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -145,6 +147,7 @@ class KhonRepository(
     private val timer: TimerControl = TimerControl.None,
     private val drainBand: suspend () -> Unit = {},
     private val importHeart: HeartSource? = null,
+    private val workoutOffsets: WorkoutOffsets? = null,
 ) {
     private val generationCounter = AtomicLong()
 
@@ -304,8 +307,10 @@ class KhonRepository(
     suspend fun startProgramSession(programId: String, date: LocalDate = LocalDate.now()): Session? = originLock.withLock {
         val wall = clocks.wallMs()
         val elapsed = clocks.elapsedMs()
+        val offset = zone().rules.getOffset(Instant.ofEpochMilli(wall))
         val draft = Session(id = newId(), date = date.iso(), startedAt = wall, startedElapsed = elapsed, itemType = ItemType.PROGRAM, programId = programId)
         val (session, fingerprint) = dao.startProgramSession(programId, draft) ?: return@withLock null
+        workoutOffsets?.remember(session, offset)
         origins?.write(session.id, SessionOrigin(programId, session.startedAt, fingerprint))
         session
     }
@@ -315,8 +320,10 @@ class KhonRepository(
 
     suspend fun startCardioSession(exercise: Exercise, date: LocalDate = LocalDate.now()): Session {
         val session = Session(id = newId(), date = date.iso(), startedAt = System.currentTimeMillis(), itemType = ItemType.CARDIO, exerciseId = exercise.id, exerciseName = exercise.name)
+        val offset = zone().rules.getOffset(Instant.ofEpochMilli(session.startedAt))
         val intervals = if (exercise.intervals) (0 until exercise.rounds).map { IntervalLog(newId(), session.id, it) } else emptyList()
         dao.insertSessionWithLogs(session, emptyList(), intervals)
+        if (exercise.modalityId == "swim") workoutOffsets?.remember(session, offset)
         return session
     }
 
@@ -396,10 +403,17 @@ class KhonRepository(
     suspend fun importMiFitness(preview: MiPreview): Boolean =
         dao.importMiFitness(preview, zone, clocks, { generation })
 
-    internal suspend fun pendingMiSync(): MiSyncWork = dao.pendingMiSync(zone(), clocks.wallMs(), generation)
+    internal suspend fun pendingMiSync(): MiSyncWork = dao.pendingMiSync(zone(), clocks.wallMs(), generation, workoutOffsets)
+
+    internal suspend fun saveWorkoutOffset(session: Session, offset: ZoneOffset, allowed: () -> Boolean) {
+        originLock.withLock {
+            if (workoutOffsets != null && workoutOffsets.minutes(session) == null &&
+                dao.session(session.id) == session && allowed()) workoutOffsets.remember(session, offset)
+        }
+    }
 
     internal suspend fun saveMiScan(scan: MiScan, values: Map<Int, Int>, allowed: () -> Boolean): Int =
-        dao.saveMiScan(scan, values.toMap(), zone, clocks, { generation }, allowed)
+        dao.saveMiScan(scan, values.toMap(), zone, clocks, { generation }, workoutOffsets, allowed)
 
     fun sessionHr(sessionId: String): Flow<SessionHr?> =
         combine(dao.sessionHrFlow(sessionId), dao.swimSessionIds()) { row, swims ->
@@ -414,6 +428,7 @@ class KhonRepository(
     suspend fun deleteSession(sessionId: String) {
         originLock.withLock {
             dao.deleteSessionWithLogs(sessionId)
+            workoutOffsets?.remove(sessionId)
             origins?.remove(sessionId)
         }
     }
@@ -475,7 +490,10 @@ class KhonRepository(
         val result = timerLock.withLock {
             dao.insertImportedSession(session, logs, d.records, { pendingAtSubmit || timer.resultPending() }, zone, afterImportChecks, heart)
         }
-        if (result == ImportResult.SAVED) requestFill()
+        if (result == ImportResult.SAVED) {
+            if (ex.modalityId == "swim") workoutOffsets?.remember(session, d.workoutOffset)
+            requestFill()
+        }
         return result
     }
 
@@ -503,6 +521,7 @@ class KhonRepository(
     private suspend fun importBackup(backup: Backup, replace: Boolean) = originLock.withLock {
         origins?.clearAll()
         dao.importBackup(backup, replace, raiseGeneration)
+        if (replace) workoutOffsets?.retain(backup.sessions)
     }
 
     /**
@@ -530,6 +549,7 @@ class KhonRepository(
             originLock.withLock {
                 origins?.clearAll()
                 dao.resetToSeed(raiseGeneration)
+                workoutOffsets?.clear()
             }
         }
         since?.clear()

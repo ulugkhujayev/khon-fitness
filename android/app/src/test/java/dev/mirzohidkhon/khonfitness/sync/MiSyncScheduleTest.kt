@@ -23,7 +23,7 @@ class MiSyncScheduleTest {
     private val from = at(14, 0, day)
     private val end = from + 38 * MIN
     private val gym = Session("private-workout", day.iso(), from, end, ItemType.PROGRAM, timedFrom = from, timedTo = end)
-    private val scan = miSyncWork(listOf(gym), emptySet(), emptyList(), TEST_ZONE, end, 0).scans.single()
+    private val scan = miSyncWork(listOf(gym), emptySet(), emptyList(), TEST_ZONE, end, 0) { 300 }.scans.single()
     private val partial = scan.copy(source = scan.source.copy(minutes = listOf(MiMinute(from + MIN, 114))),
         minutes = scan.minutes.drop(2))
 
@@ -37,6 +37,19 @@ class MiSyncScheduleTest {
         assertFalse(prefs.all.toString().contains(gym.id))
         restart.due(emptyList(), now)
         assertTrue(prefs.all.isEmpty())
+    }
+
+    @Test fun dailyVisitsRotateRetriesAndCheckUntriedWorkoutsFirstAcrossRestarts() {
+        val workouts = (1..4).map { scan.copy(session = gym.copy(id = "workout-$it")) }
+        var now = end + 3 * DAY_MS
+        repeat(5) { visit ->
+            val restart = MiScanSchedule(prefs)
+            val queue = restart.due(workouts, now).take(3)
+            assertEquals(workouts[(visit * 3) % 4], queue.first())
+            queue.forEachIndexed { i, target -> restart.attempted(target, now + i, MiSyncStatus.NO_READINGS) }
+            now += 25 * 60 * MIN
+        }
+        assertEquals(partial, schedule.due(workouts + partial, now).first())
     }
 
     @Test fun backgroundChecksNeedBothPermissionsAndPlatformSupport() {

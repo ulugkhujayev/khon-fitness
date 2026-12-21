@@ -12,6 +12,7 @@ import dev.mirzohidkhon.khonfitness.data.NightStore
 import dev.mirzohidkhon.khonfitness.data.Targets
 import dev.mirzohidkhon.khonfitness.data.SessionOrigins
 import dev.mirzohidkhon.khonfitness.data.WindowSince
+import dev.mirzohidkhon.khonfitness.data.WorkoutOffsets
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthSleepSource
 import dev.mirzohidkhon.khonfitness.timer.ServiceTimerControl
@@ -36,6 +37,7 @@ class KhonApp : Application() {
     val maxHeartRate: MaxHeartRate by lazy { MaxHeartRate(settings) }
     val targets: Targets by lazy { Targets(settings) }
     internal val miSync: MiSync by lazy { MiSync(this) }
+    internal val workoutOffsets by lazy { WorkoutOffsets(getSharedPreferences("workout_offsets", MODE_PRIVATE)) }
     val repo: KhonRepository by lazy {
         KhonRepository(
             db.dao(), WindowSince(settings), SessionOrigins(settings),
@@ -46,6 +48,7 @@ class KhonApp : Application() {
             timer = ServiceTimerControl(this),
             drainBand = { bandHrWriter.drained() },
             importHeart = HeartSource { heartFill.importSource.records(it) },
+            workoutOffsets = workoutOffsets,
         )
     }
     /** The one writer of the band's live values in the process. */

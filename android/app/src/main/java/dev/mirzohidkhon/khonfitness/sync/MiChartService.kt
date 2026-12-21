@@ -37,7 +37,8 @@ class MiChartService : AccessibilityService() {
 
         override suspend fun gesture(expected: MiScreen, touch: MiTouch): Boolean {
             if (touch.x !in 1 until expected.width || touch.y !in 1 until expected.height ||
-                touch.toY !in 1 until expected.height || screen() != expected) return false
+                touch.toY !in 1 until expected.height) return false
+            val began = interruption
             val path = Path().apply {
                 moveTo(touch.x.toFloat(), touch.y.toFloat())
                 if (touch.swipe) lineTo(touch.x.toFloat(), touch.toY.toFloat())
@@ -54,12 +55,17 @@ class MiChartService : AccessibilityService() {
                     }
                 }
                 if (!continuation.isActive) return@suspendCancellableCoroutine
-                if (!dispatchGesture(gesture, callback, null)) continuation.resume(false)
+                val safe = runCatching {
+                    screen() == expected && clearPath(windows.map { it.miWindow() }, expected.window, touch) &&
+                        interruption == began && connected && sync.state.value.enabled
+                }.getOrDefault(false)
+                if (!safe || !dispatchGesture(gesture, callback, null)) continuation.resume(false)
             }
         }
     }
 
     private val reader = object : MiChartReader {
+        override val interruption get() = this@MiChartService.interruption
         override fun onMiScreen(): Boolean = runCatching { activeRoot() != null }.getOrDefault(false)
 
         override fun readyForScan(): Boolean {
@@ -68,7 +74,7 @@ class MiChartService : AccessibilityService() {
         }
 
         override fun stop() {
-            interruption++
+            this@MiChartService.interruption++
             disableSelf()
         }
 

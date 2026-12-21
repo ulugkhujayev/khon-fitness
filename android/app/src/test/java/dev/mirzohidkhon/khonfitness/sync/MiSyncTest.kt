@@ -26,7 +26,13 @@ class MiSyncTest {
     private val source = FakeHeart()
     private val heart = app.repo.heartFill(source, app.scope)
     private var grant = MiSyncAccess(MiFitness.HOLDS_BAND, true, true, true)
-    private val sync = MiSync(app, { grant }, heart::refreshMissing)
+    private val offset = ZoneId.systemDefault().rules.getOffset(java.time.Instant.ofEpochMilli(from))
+    private var offsetReads = 0
+    private var offsetSource: suspend (Session) -> java.time.ZoneOffset? = { offset }
+    private val sync = MiSync(app, { grant }, heart::refreshMissing) {
+        offsetReads++
+        offsetSource(it)
+    }
     private var canLaunch = true
     private var inMi = false
     private var knownScreen = true
@@ -44,7 +50,12 @@ class MiSyncTest {
         override fun returnToKhon() { inMi = false }
     }
     private val reader = object : MiChartReader {
-        override fun onMiScreen() = inMi
+        override var interruption = 0L
+        var checkVisible: () -> Unit = {}
+        override fun onMiScreen(): Boolean {
+            checkVisible()
+            return inMi
+        }
         override fun readyForScan() = knownScreen && inMi
         override fun stop() { stops++ }
         override suspend fun read(
@@ -62,6 +73,7 @@ class MiSyncTest {
 
     @Before fun setup() = runBlocking {
         dao.upsert(gym)
+        app.workoutOffsets.remember(gym, offset)
         sync.resumed(host)
         sync.connect(reader)
     }
@@ -95,6 +107,60 @@ class MiSyncTest {
         assertEquals(1, dao.sessionHr(gym.id)?.miFitness?.minutes?.size)
     }
 
+    @Test fun aFailedAccessCheckKeepsThePeriodicJobUntilConfirmedDenial() = runBlocking {
+        val scheduler = app.getSystemService(JobScheduler::class.java)
+        val allowed = grant
+        sync.setEnabled(true)
+        sync.background()
+        assertNotNull(scheduler.getPendingJob(MiSyncJob.ID))
+        val calls = source.calls.size
+        dao.deleteSessionHr(gym.id)
+        for (failure in listOf(MiSyncAccess.read(app), MiSyncAccess.read(app, timeoutMs = 0))) {
+            grant = failure
+            sync.background()
+            assertNotNull(scheduler.getPendingJob(MiSyncJob.ID))
+            assertTrue(sync.state.value.scheduled)
+            assertTrue(sync.state.value.backgroundGranted)
+            assertEquals(calls, source.calls.size)
+            assertEquals(MiSyncStatus.FAILED, sync.state.value.status)
+        }
+        grant = allowed
+        source.answer = { everyMinute(it) }
+        sync.background()
+        assertEquals(calls + 1, source.calls.size)
+        assertEquals(MiSyncStatus.UP_TO_DATE, sync.state.value.status)
+        grant = allowed.copy(background = false)
+        sync.background()
+        assertNull(scheduler.getPendingJob(MiSyncJob.ID))
+        assertFalse(sync.state.value.scheduled)
+    }
+
+    @Test fun failedProviderReadsOnOverlappingWorkoutsDoNotReportSuccess() = runBlocking {
+        dao.upsert(gym.copy(id = "overlap"))
+        source.answer = { error("provider unavailable") }
+        sync.setEnabled(true)
+        sync.visible()
+        assertEquals(2, source.calls.size)
+        assertEquals(0, opens)
+        assertEquals(MiSyncStatus.FAILED, sync.state.value.status)
+        source.answer = { emptyList() }
+        sync.background()
+        assertEquals(MiSyncStatus.NO_READINGS, sync.state.value.status)
+    }
+
+    @Test fun providerFailureIsVisibleWhenTheChartCannotStart() = runBlocking {
+        source.answer = { error("provider unavailable") }
+        sync.setEnabled(true)
+        canLaunch = false
+        sync.visible()
+        assertEquals(0, scans)
+        assertEquals(MiSyncStatus.FAILED, sync.state.value.status)
+        canLaunch = true
+        sync.visible()
+        assertEquals(1, scans)
+        assertEquals(MiSyncStatus.SAVED, sync.state.value.status)
+    }
+
     @Test fun backgroundNeverTouchesTheChartAndRetriesWhenSystemGrantsReturn() = runBlocking {
         grant = grant.copy(background = false)
         sync.setEnabled(true)
@@ -115,6 +181,7 @@ class MiSyncTest {
     @Test fun noHealthAccessStillAllowsTheVisibleChartAndARepeatedVisitCannotStartALoop() = runBlocking {
         val other = gym.copy(id = "later", timedFrom = from + 55 * MIN, timedTo = from + 96 * MIN, finishedAt = from + 96 * MIN)
         dao.upsert(other)
+        app.workoutOffsets.remember(other, offset)
         grant = grant.copy(heart = false, background = false)
         sync.setEnabled(true)
         canLaunch = false
@@ -177,5 +244,75 @@ class MiSyncTest {
         knownScreen = true
         sync.visible()
         assertEquals(1, scans)
+    }
+
+    @Test fun interruptWhileRoomChecksTheCaptureDropsItEvenIfTheChartStaysVisible() = runBlocking {
+        sync.setEnabled(true)
+        var checks = 0
+        beforeSave = {
+            reader.checkVisible = {
+                if (++checks == 1) reader.interruption++
+            }
+        }
+        sync.visible()
+        assertEquals(1L, reader.interruption)
+        assertNull(dao.sessionHr(gym.id)?.miFitness)
+        assertEquals(MiSyncStatus.INTERRUPTED, sync.state.value.status)
+        assertTrue(inMi)
+    }
+
+    private suspend fun olderSwim(): Session {
+        dao.upsert(Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim"))
+        return gym.copy(itemType = ItemType.CARDIO, exerciseId = "pool", sourceId = "saved-swim").also {
+            dao.upsert(it)
+        }
+    }
+
+    @Test fun anOlderSwimCanUseAnAlreadyGrantedExerciseRecordOnceInTheForeground() = runBlocking {
+        val swim = olderSwim()
+        sync.setEnabled(true)
+        sync.visible()
+        assertEquals(0, scans)
+        assertEquals(0, offsetReads)
+        assertEquals(MiSyncStatus.UNVERIFIED_TIME, sync.state.value.status)
+        grant = grant.copy(exercise = true)
+        sync.background()
+        assertEquals(0, offsetReads)
+        sync.visible()
+        assertEquals(1, offsetReads)
+        assertEquals(1, scans)
+        assertEquals(1, dao.sessionHr(swim.id)?.miFitness?.minutes?.size)
+        sync.visible()
+        assertEquals(1, offsetReads)
+    }
+
+    @Test fun aMissingOrRevokedExerciseReadCannotCauseAnUnverifiedChartLaunch() = runBlocking {
+        val swim = olderSwim()
+        grant = grant.copy(exercise = true)
+        sync.setEnabled(true)
+        offsetSource = { throw SecurityException() }
+        sync.visible()
+        offsetSource = { null }
+        sync.visible()
+        offsetSource = {
+            sync.setEnabled(false)
+            offset
+        }
+        sync.visible()
+        assertEquals(3, offsetReads)
+        assertNull(app.workoutOffsets.minutes(swim))
+        assertNull(dao.sessionHr(swim.id)?.miFitness)
+        assertEquals(0, opens)
+    }
+
+    @Test fun aKnownButDifferentOffsetAlsoExplainsWhyTheChartWasSkipped() = runBlocking {
+        val other = if (offset.totalSeconds == 0) java.time.ZoneOffset.ofHours(1) else java.time.ZoneOffset.UTC
+        app.workoutOffsets.remember(gym, other)
+        grant = grant.copy(heart = false)
+        sync.setEnabled(true)
+        sync.visible()
+        assertEquals(MiSyncStatus.UNVERIFIED_TIME, sync.state.value.status)
+        assertEquals(0, scans)
+        assertEquals(0, offsetReads)
     }
 }

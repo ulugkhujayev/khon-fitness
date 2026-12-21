@@ -114,9 +114,9 @@ class MigrationFiveTest {
         if (it.sourceId != null) it.copy(timedFrom = it.startedAt, timedTo = it.finishedAt) else it
     }
 
-    @Test fun `a version 4 database opens at 6 with every row and empty heart rate tables`() = runBlocking {
+    @Test fun `a version 4 database opens at 8 with every row and empty heart rate tables`() = runBlocking {
         val dao = migrateFrom(4)
-        assertEquals(6, db!!.openHelper.readableDatabase.version)
+        assertEquals(8, db!!.openHelper.readableDatabase.version)
         assertEquals(expected(4).sortedBy { it.id }, dao.sessionsOnce().sortedBy { it.id })
         assertEquals(listOf(setLog), dao.allSetLogsOnce())
         assertEquals(listOf(interval), dao.intervalLogsOnce())
@@ -146,11 +146,11 @@ class MigrationFiveTest {
 
     private fun migrateFromCurrent(): KhonDao = db!!.dao()
 
-    @Test fun `databases of versions 1, 2 and 3 reach 6 with their rows`() = runBlocking {
+    @Test fun `databases of versions 1, 2 and 3 reach 7 with their rows`() = runBlocking {
         for (version in 1..3) {
             db?.close()
             val dao = migrateFrom(version)
-            assertEquals(6, db!!.openHelper.readableDatabase.version)
+            assertEquals(8, db!!.openHelper.readableDatabase.version)
             assertEquals("v$version", expected(version).sortedBy { it.id }, dao.sessionsOnce().sortedBy { it.id })
             assertEquals("v$version", listOf(setLog), dao.allSetLogsOnce())
             assertEquals("v$version", listOf(interval), dao.intervalLogsOnce())

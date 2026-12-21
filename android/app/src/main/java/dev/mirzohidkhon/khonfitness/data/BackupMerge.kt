@@ -6,6 +6,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonObject
 
 /** Decodes each heart rate row of a file by itself: a row that does not decode is dropped, never the file. */
 object LenientSessionHrList : KSerializer<List<SessionHr>> {
@@ -15,7 +16,19 @@ object LenientSessionHrList : KSerializer<List<SessionHr>> {
     override fun deserialize(decoder: Decoder): List<SessionHr> {
         val json = decoder as? JsonDecoder ?: return list.deserialize(decoder)
         val array = json.decodeJsonElement() as? JsonArray ?: return emptyList()
-        return array.mapNotNull { runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), it) }.getOrNull() }
+        return array.mapNotNull { value ->
+            if (value !is JsonObject) return@mapNotNull null
+            val primary = JsonObject(value - "miFitness" - "earlier")
+            val row = runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), primary) }.getOrNull()
+                ?: return@mapNotNull null
+            val supplement = value["miFitness"]?.let {
+                runCatching { json.json.decodeFromJsonElement(MiWorkout.serializer(), it) }.getOrNull()
+            }
+            val earlier = (value["earlier"] as? JsonArray)?.mapNotNull { entry ->
+                runCatching { json.json.decodeFromJsonElement(EarlierHr.serializer(), entry) }.getOrNull()
+            }
+            row.copy(miFitness = supplement, earlier = earlier).checkedEarlier()
+        }
     }
 }
 
@@ -50,4 +63,4 @@ fun mergedRound(local: IntervalLog?, file: IntervalLog): IntervalLog =
 
 /** The file's heart rate rows an import takes: valid ([validFileHr]) rows of [sessionIds]; of two with one id the last. */
 fun importedHr(rows: List<SessionHr>, sessionIds: Set<String>): List<SessionHr> =
-    rows.filter { it.sessionId in sessionIds && validFileHr(it) }.associateBy { it.sessionId }.values.toList()
+    rows.filter { it.sessionId in sessionIds && validFileHr(it) }.associateBy { it.sessionId }.values.map { it.checkedEarlier() }

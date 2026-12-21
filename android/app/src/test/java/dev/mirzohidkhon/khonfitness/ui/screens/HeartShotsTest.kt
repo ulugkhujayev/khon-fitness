@@ -9,11 +9,14 @@ import android.view.View
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.compose.rememberNavController
@@ -148,6 +151,29 @@ class HeartShotsTest {
         waitText("Use this time range")
         Thread.sleep(400)
         shot("360-f1.3-3-sheet-use-range")
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi", fontScale = 1.3f) fun earlierReadings() {
+        seed()
+        io {
+            val row = requireNotNull(dao.sessionHr("push"))
+            val samples = (0 until 60).joinToString(",") { "${it * 5}:${120 + it}" }
+            dao.upsertSessionHr(row.copy(earlier = listOf(EarlierHr(BAND_ORIGIN, samples))))
+        }
+        screen()
+        waitSaid("Push day,")
+        compose.onNodeWithContentDescription("Push day,", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+        waitText("Earlier readings")
+        val toggle = compose.onNodeWithText("Earlier readings")
+        toggle.performScrollTo()
+        shot("360-f1.3-earlier-collapsed")
+        toggle.performSemanticsAction(SemanticsActions.OnClick)
+        waitText("18:02:00")
+        compose.onNodeWithText("Read again").performScrollTo()
+        shot("360-f1.3-earlier-expanded")
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(59)
+        waitText("18:06:55")
+        waitText("179 bpm")
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi") fun sheetPartial() {

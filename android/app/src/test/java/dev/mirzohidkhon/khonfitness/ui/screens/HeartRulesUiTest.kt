@@ -142,6 +142,29 @@ class HeartRulesUiTest {
 
     private fun sheet(s: Session, r: SessionHr?) = hrSheet(s, r, emptyList(), zone, failed = false) { it }
 
+    @Test fun `earlier readings keep their local seconds and source without changing the primary facts`() {
+        val s = gym()
+        val primary = row(s)
+        val saved = primary.copy(earlier = listOf(EarlierHr("band", "5:177,65:182"), EarlierHr(null, "10:173")))
+        val details = hrSheet(s, saved, emptyList(), zone, failed = false) { if (it == "band") "My band" else it }
+        assertEquals(sheet(s, primary).facts, details.facts)
+        assertEquals(listOf("18:02:05", "18:02:10", "18:03:05"), details.earlier.map { it.timeIn(zone) })
+        assertEquals("13:02:05", details.earlier.first().timeIn(ZoneId.of("UTC")))
+        assertEquals(listOf(177, 173, 182), details.earlier.map { it.bpm })
+        assertEquals(listOf("My band", "Unknown source", "My band"), details.earlier.map { it.source })
+    }
+
+    @Test fun `only saved earlier points for the current workout and range appear in the sheet`() {
+        val s = gym()
+        val saved = row(s).copy(earlier = listOf(EarlierHr("band", "0:177")))
+        assertTrue(sheet(gym(r = null), saved).earlier.isEmpty())
+        for (hidden in listOf(null, row(s), saved.copy(earlier = emptyList()), saved.copy(sessionId = "other"),
+            saved.copy(fromMs = saved.fromMs + 1), saved.copy(toMs = saved.toMs - 1), saved.copy(state = HrState.OFF),
+            saved.copy(earlier = listOf(EarlierHr("band", ""), EarlierHr("band", "invalid"))))) {
+            assertTrue(sheet(s, hidden).earlier.isEmpty())
+        }
+    }
+
     @Test fun `the sheet's model holds the facts and the action flags, Remove for every row that is not off`() {
         val s = gym()
         val stale = row(s).copy(fromMs = gymRange.fromMs + 60_000)

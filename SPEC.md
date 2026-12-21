@@ -617,6 +617,92 @@ measured value shows only where the typed one is empty. No data is better
 than wrong data. An uncertain time gives no range. A thin read gives no
 workout summary.
 
+### Automatic heart rate sync
+
+Open Settings → Heart rate data → Automatic sync. Read the explanation
+and choose Turn on. In Android Accessibility, enable Khon Fitness heart
+rate sync. Return to Khon and allow Health Connect to read heart rate.
+Allow background checks if your phone offers them. Android controls these
+permissions. You can use either source on its own.
+
+Khon checks finished swims and gym sessions from the last 30 days when
+you save a workout or open the app. This includes workouts whose first
+week of automatic retries ended without readings. If you allow background
+access, Khon requests a local check every 30 minutes. Android sets the
+exact time. A background check never opens another app.
+
+When readings are missing and the phone is unlocked, Khon can open
+Mi Fitness from Khon or use Mi Fitness while it is on screen. It looks
+for the Heart rate tile, selects the workout date and taps the daily
+chart. The scan runs visibly. Leave Mi Fitness to stop it. Khon returns
+to its own screen after a successful visit that it started. It can check
+up to three workout periods per visit. It defers other checks and retries
+missing data on later visits.
+
+The reader supports the English daily chart with month/day/year dates.
+Before each tap or swipe, Khon checks the positions of Android windows.
+It stops if another window covers the path. It reads screen text only
+from Mi Fitness. The previous time and pulse must disappear before Khon
+can accept another pair. The new pair must stay together after the tap.
+Khon keeps a minute only if it falls entirely inside one workout.
+If the chart shows two different pulses for one minute, Khon skips that
+minute for the rest of the scan. It keeps the other verified readings.
+
+Khon saves the time zone offset when a workout starts. For imported
+workouts, Khon uses the original offset when available. For older entries,
+it can check a matching Mi Fitness reading or the original Health Connect
+record. This check uses existing exercise access while Khon is open.
+Khon skips chart readings if it cannot confirm the offset or if the
+clock changed that day. Health Connect can still supply timed readings.
+
+Review shows daily readings separately. A daily chart can have long gaps.
+Khon keeps earlier readings. It never estimates missing values or uses
+daily readings for workout averages or scores.
+
+Khon stores the matching readings on this phone. It sends no health data
+over the network. Mi Fitness controls its own cloud settings. Khon never
+changes them. Check the sync row for the latest result or lost access.
+To stop automatic sync, choose Turn off. This cancels scheduled checks
+and disconnects the chart reader. Saved readings stay in your history.
+
+### Mi Fitness files
+
+Use Settings → Heart rate data → Import Mi Fitness file to add readings
+when Health Connect lacks them. Export a backup from Settings first. The
+local picker accepts a UTF-8 CSV in Khon's format. A Mi Fitness TCX file
+can omit heart rate. Copy only the clock minutes and values that Mi Fitness
+shows. Use a separate row for the average and maximum if Mi Fitness reports
+both for that workout.
+
+```csv
+sport,start,end,minute,bpm,average,maximum
+swim,2025-02-10T09:01:30+05:00,2025-02-10T09:31:30+05:00,09:07,112,,
+gym,2025-02-11T14:55:00+05:00,2025-02-11T16:26:00+05:00,,,128,163
+```
+
+Use one offset per workout and repeat the same start and end on each row.
+The file can contain up to 128 KiB, 1,024 rows and 64 workouts. Use whole
+numbers from 30 to 230 bpm. Do not supply seconds for a reading. Khon
+accepts it only if the whole minute falls inside both workout intervals.
+
+The preview requires one finished workout of the same sport. Both starts
+must agree within a minute. Allow one minute at the end of a swim and
+five minutes at the end of a gym session. The overlap must cover at least
+90 percent of the longer interval. The extra minute used for cardio
+provider reads does not extend the workout. Check both time ranges and
+the list of skipped items before choosing Import.
+
+Khon checks the preview again inside the write transaction. A changed
+record cancels the import. A repeat adds only missing values. A conflict
+leaves that workout alone. The file cannot add sessions or change manual
+entries. Review and Heart rate data show the source, clock minutes and
+reported summary separately. They leave gaps in the record. The app
+excludes these values from charts, averages, maximums, rounds, load and
+scores. A provider refresh keeps them for the same time range. Remove
+clears all heart rate data for that workout, including the import.
+
+### Workout clocks
+
 Clocks. A wall time counts as a clock fact only when the wall clock and
 elapsed realtime moved by the same amount since the anchor, within 2 s. A
 gym session takes its anchor at Start. A set check stamps `checkedAt` only
@@ -674,8 +760,13 @@ from.
 Opening a saved swim in Review asks for a fresh read of that swim if
 its data is missing or incomplete. This includes older swims after the
 automatic retries stop. The app skips removed data and complete readings.
-An automatic read keeps the saved points if the new reading is still
-incomplete and has fewer samples.
+For swims and gym sessions, an automatic read keeps the saved points
+when an incomplete result loses samples or conflicts with saved values.
+A complete recording can arrive later. If it changes the source, omits
+points or gives different values, Khon keeps the previous recording under
+Earlier readings in Heart rate data. Only the complete recording supplies
+the average, maximum and interval results. Remove clears both recordings
+and any Mi Fitness readings for the workout.
 
 Reread reads one session now, at any age and from any state. A filled row
 from the band stays when the new read is not filled: after a restored
@@ -701,7 +792,8 @@ nothing. The maximum is always the measured one.
   average, as the placeholder of an empty field. Save writes only what the
   owner typed.
 - Settings has a "Heart rate data" row. Its screen lists the finished
-  sessions of the last 30 days, newest first: the name over the date, and
+  sessions of the last 30 days and older sessions with Mi Fitness data.
+  It shows the latest session first, with the name over the date and
   the state on the right ("avg 128 · max 164", "Partial data", "No
   readings", "Removed", "Not read", "No time range"). A tap opens a sheet with
   the facts of the read: the range as clock times, readings read and used,
@@ -905,6 +997,16 @@ taken only when its session exists after the import, its range is not
 empty, its state is one of the four, every sample lies inside the range
 with 30 to 230 bpm, a filled row has samples and values in that range, and
 an off row has neither. Of two rows for one session the last wins.
+
+Room version 7 adds a nullable `miFitness` field to `session_hr`. Old
+backups omit this field. Restore checks its sport, time range, summary
+and every minute. If this part is invalid, Khon keeps the other valid
+readings in the row.
+
+Room version 8 adds an optional `earlier` field to `session_hr`. The
+upgrade leaves existing measurements alone. Each earlier recording stores
+its source and its five second readings for the same workout period.
+Restore skips invalid earlier recordings and keeps valid ones.
 
 Replace takes the file's rows. Merge keeps the local unit: a session, set,
 or round that exists on the phone keeps its own range, anchor, run numbers,

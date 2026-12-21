@@ -56,7 +56,15 @@ private val HrFacts.incompleteRow: SessionHr?
         else -> null
     }
 
-private fun incompleteLabel(row: SessionHr) = if (row.sampleCount > 0) "Partial data" else "No readings"
+private fun incompleteLabel(session: Session, facts: HrFacts, row: SessionHr): String {
+    if (row.sampleCount > 0) return "Partial data"
+    val imported = miFitnessOf(session, facts) ?: return "No readings"
+    return when (val count = imported.minutes.size) {
+        0 -> "Mi Fitness summary"
+        1 -> "1 reading"
+        else -> "$count readings"
+    }
+}
 
 private fun incompleteHint(row: SessionHr): String {
     val reason = if (row.sampleCount > 0) {
@@ -69,8 +77,8 @@ private fun incompleteHint(row: SessionHr): String {
 
 fun hrStateText(s: Session, facts: HrFacts): String = when (facts) {
     is HrFacts.Filled -> avgMax(facts.row.avgHr, facts.row.maxHr) ?: "No data"
-    is HrFacts.Waiting -> incompleteLabel(facts.row)
-    is HrFacts.None -> incompleteLabel(facts.row)
+    is HrFacts.Waiting -> incompleteLabel(s, facts, facts.row)
+    is HrFacts.None -> incompleteLabel(s, facts, facts.row)
     HrFacts.Removed -> "Removed"
     HrFacts.NotRead -> "Not read"
     HrFacts.NoRange -> "No time range"
@@ -79,10 +87,11 @@ fun hrStateText(s: Session, facts: HrFacts): String = when (facts) {
 fun hrStateSpoken(s: Session, facts: HrFacts): String =
     if (facts is HrFacts.Filled) spokenAvgMax(facts.row.avgHr, facts.row.maxHr) ?: "No data" else hrStateText(s, facts)
 
-fun hrDataSessions(sessions: List<Session>, today: LocalDate): List<Session> {
+fun hrDataSessions(sessions: List<Session>, today: LocalDate, hasImport: (Session) -> Boolean = { false }): List<Session> {
     val from = today.minusDays(30).iso()
     val to = today.iso()
-    return sessions.filter { it.finished && it.date in from..to }.sortedWith(compareByDescending<Session> { it.date }.thenByDescending { it.startedAt })
+    return sessions.filter { it.finished && it.date <= to && (it.date >= from || hasImport(it)) }
+        .sortedWith(compareByDescending<Session> { it.date }.thenByDescending { it.startedAt })
 }
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
@@ -101,7 +110,9 @@ fun hrFactRows(s: Session, facts: HrFacts, rounds: List<IntervalLog>, zone: Zone
     val rows = mutableListOf<Pair<String, String>>()
     hrWindow(s, zone)?.let { rows += "Time range" to clockRange(it.fromMs, it.toMs, zone) }
     val row = (facts as? HrFacts.Filled)?.row ?: facts.incompleteRow
-    if (facts !is HrFacts.Filled) rows += "Heart rate" to hrStateText(s, facts)
+    if (facts !is HrFacts.Filled && (row?.sampleCount != 0 || miFitnessOf(s, facts) == null)) {
+        rows += "Heart rate" to hrStateText(s, facts)
+    }
     if (row != null) {
         if (row.rawCount > 0) rows += "Readings" to "${row.rawCount} read · ${row.sampleCount} used"
         row.firstMs?.let { rows += "First reading" to clockTime(it, zone) }
@@ -119,11 +130,29 @@ fun hrFactRows(s: Session, facts: HrFacts, rounds: List<IntervalLog>, zone: Zone
     return rows
 }
 
+private val BUCKET_TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+data class EarlierReading(val timeMs: Long, val bpm: Int, val source: String) {
+    fun timeIn(zone: ZoneId): String = Instant.ofEpochMilli(timeMs).atZone(zone).format(BUCKET_TIME)
+}
+
+private fun earlierReadings(facts: HrFacts, appLabel: (String) -> String): List<EarlierReading> {
+    val row = (facts as? HrFacts.Filled)?.row ?: facts.incompleteRow ?: return emptyList()
+    return row.earlier.orEmpty().flatMap { recording ->
+        val source = recording.origin?.takeIf { it.isNotBlank() }?.let(appLabel) ?: "Unknown source"
+        parseSamples(recording.samples).orEmpty().map { sample ->
+            EarlierReading(row.fromMs + sample.offsetSec * 1000L, sample.bpm, source)
+        }
+    }.sortedBy { it.timeMs }
+}
+
 data class HrSheet(
     val facts: List<Pair<String, String>>,
     val reread: Boolean,
     val remove: Boolean,
     val useRange: HrRange?,
+    val miFitness: MiWorkout?,
+    val earlier: List<EarlierReading>,
     val line: String?,
 )
 
@@ -133,14 +162,18 @@ fun hrSheet(
 ): HrSheet {
     val facts = hrFacts(s, row, zone)
     val bounds = confirmableBounds(s, zone)
+    val imported = miFitnessOf(s, facts)
     return HrSheet(
         facts = hrFactRows(s, facts, rounds, zone, appLabel) + listOfNotNull(bounds?.let { "Workout" to clockRange(it.fromMs, it.toMs, zone) }),
         reread = facts != HrFacts.NoRange,
         remove = row != null && row.state != HrState.OFF,
         useRange = bounds,
+        miFitness = imported,
+        earlier = earlierReadings(facts, appLabel),
         line = when {
             bandFailed -> "Khon could not read its stored band heart rate"
             failed -> "Health Connect did not answer"
+            imported != null -> null
             else -> facts.incompleteRow?.let(::incompleteHint)
         },
     )

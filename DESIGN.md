@@ -197,10 +197,16 @@ padded cards, per-item buttons, "Updated" lines.
   When a value part does not fit that width (a large font on a narrow
   phone), every row puts the label on its own line over the two columns.
   A row speaks its label and each value with its period's range.
-- Heart rate data: the editor bar with Back, then one grouped list of
-  56 px rows: the session name 17 over the date 15 muted, the state on
-  the right in 15 muted with tabular figures ("avg 128 · max 164",
-  "Waiting for data", "No data", "Removed", "Not read", "No time range"),
+- Heart rate data has a Back button and an "Import Mi Fitness file" action.
+  Keep that action available without Health Connect. The preview sheet
+  shows both time ranges, the readings and any skipped items above Import
+  and Cancel. Review and the detail sheet group Mi Fitness values under
+  their own heading. Show each daily reading with its clock minute and
+  bpm. Show a reported summary in a separate group. Leave gaps unfilled.
+- The session list uses 56 px rows. Set the session name in 17 above the
+  date in 15 muted. Show the state on the right in 15 muted with tabular
+  figures ("avg 128 · max 164", "Partial data", "3 readings",
+  "Mi Fitness summary", "No readings", "Removed", "Not read", "No time range"),
   at most 136 px wide so the date keeps its line, and a chevron. A row
   speaks its name, date and state in words. Without Health Connect or
   its heart rate permission, the Import screen's card sits over the

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -95,13 +96,13 @@ object Routes {
 }
 
 @Composable
-fun KhonNav() {
+fun KhonNav(onDestination: (String?) -> Unit = {}) {
     val nav = rememberNavController()
     val vm: AppViewModel = viewModel()
     val entry by nav.currentBackStackEntryAsState()
+    LaunchedEffect(entry, onDestination) { onDestination(entry?.destination?.route) }
     val route = entry?.destination?.route ?: Routes.TODAY
-    val stack by nav.currentBackStack.collectAsStateWithLifecycle()
-    val tab = tabOf(stack.map { it.destination.route })
+    val tab = TABS.indexOf(route)
     // Widget and notification requests are consumed by Today. Return there first, or a request that lands on
     // another screen waits and fires later with stale data.
     val startRequested by dev.mirzohidkhon.khonfitness.MainActivity.startRequested.collectAsStateWithLifecycle()
@@ -111,7 +112,7 @@ fun KhonNav() {
             if (!nav.popBackStack(Routes.TODAY, inclusive = false)) nav.navigate(Routes.TODAY) { launchSingleTop = true }
         }
     }
-    val showBar = route in TABS
+    val showBar = tab >= 0
     // Tab screens shift sideways as they swap, the way the selected capsule slides; pushed screens just appear.
     val shiftPx = with(LocalDensity.current) { Motion.SHIFT_DP.dp.roundToPx() }
     val shiftSpec = tween<IntOffset>(Motion.SHIFT_MS)
@@ -223,8 +224,9 @@ fun LeaveIfSessionMissing(nav: NavHostController, route: String, sessionId: Stri
     LaunchedEffect(loaded, missing) {
         val top = nav.currentBackStackEntry
         if (loaded && missing && top?.destination?.route == route && top.arguments?.getString("id") == sessionId) {
-            val tab = nav.currentBackStack.value.lastOrNull { it.destination.route in TABS }?.destination?.route
-            if (tab == null || !nav.popBackStack(tab, inclusive = false)) nav.navigate(Routes.TODAY) { launchSingleTop = true }
+            val stack = nav.navigatorProvider.getNavigator(ComposeNavigator::class.java).backStack.value
+            val tab = TABS[tabOf(stack.map { it.destination.route })]
+            if (!nav.popBackStack(tab, inclusive = false)) nav.navigate(Routes.TODAY) { launchSingleTop = true }
         }
     }
 }

@@ -6,15 +6,19 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -23,9 +27,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import dev.mirzohidkhon.khonfitness.KhonApp
@@ -33,6 +39,7 @@ import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.health.HcStatus
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthImport
+import dev.mirzohidkhon.khonfitness.sync.MiSyncState
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Icons
 import dev.mirzohidkhon.khonfitness.ui.components.*
@@ -75,15 +82,31 @@ fun HeartDataScreen(
     val intervals by vm.allIntervalLogs.collectAsStateWithLifecycle()
     val today = rememberToday(clock)
     val zone = clock.zone
-    val list = hrDataSessions(sessions, today)
-    val factsOf = factsById(list, rows, zone)
+    val byId = remember(rows) { rows.associateBy { it.sessionId } }
+    val list = remember(sessions, today, byId, zone) {
+        hrDataSessions(sessions, today) { session ->
+            val row = byId[session.id]
+            row?.miFitness != null && miFitnessOf(session, hrFacts(session, row, zone)) != null
+        }
+    }
 
+    val sync = (context.applicationContext as? KhonApp)?.miSync
+    val syncState = sync?.state?.collectAsStateWithLifecycle()?.value ?: MiSyncState()
     var status by remember { mutableStateOf(access.status()) }
     var granted by remember { mutableStateOf<Boolean?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    fun refreshAccess() {
+        sync?.refresh()
+        status = access.status()
+        refresh++
+    }
+    LifecycleResumeEffect(Unit) {
+        refreshAccess()
+        onPauseOrDispose { }
+    }
     val permLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { permissions ->
         if (HealthHeartSource.HEART_READ in permissions) heart.fillHeartRate()
-        refresh++
+        refreshAccess()
     }
     LaunchedEffect(refresh, status) {
         if (status == HcStatus.AVAILABLE) granted = runCatching { access.granted() }.getOrDefault(false)
@@ -99,12 +122,16 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
+            MiSyncSettings(syncState, status, onEnabled = { sync?.setEnabled(it) }, onRefresh = ::refreshAccess)
+            Spacer(Modifier.height(12.dp))
+            key(sheetNo) { MiFitnessImport(vm.repo) }
+            Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {
                 HealthIntro(
                     status, granted == true,
                     onStore = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                     onAllow = { permLauncher.launch(setOf(HealthHeartSource.HEART_READ)) },
-                    onCheckAgain = { status = access.status() },
+                    onCheckAgain = ::refreshAccess,
                     allowTitle = "Read heart rate",
                     allowLine = "Allow this app to read heart rate from Health Connect. Nothing is written back.",
                 )
@@ -113,14 +140,14 @@ fun HeartDataScreen(
             GroupedList {
                 if (list.isEmpty()) EmptyLine("No sessions in the last 30 days")
                 list.forEachIndexed { i, s ->
-                    val facts = factsOf.getValue(s.id)
+                    val facts = hrFacts(s, byId[s.id], zone)
                     HeartRow(sessionName(s), s.date.toDate().format(shortDate), hrStateText(s, facts), hrStateSpoken(s, facts), divider = i > 0) { openSheet(s.id) }
                 }
             }
         }
     }
 
-    val shown = open?.let { id -> sessions.find { it.id == id } }
+    val shown = open?.let { id -> list.find { it.id == id } }
     LaunchedEffect(open, shown == null, sessions) { if (open != null && shown == null) close() }
     if (shown == null) return
     val id = shown.id
@@ -132,7 +159,7 @@ fun HeartDataScreen(
         }
         return
     }
-    key(sheetNo) { HeartSheet(vm, heart, shown, rowOf(rows, id), intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
+    key(sheetNo) { HeartSheet(vm, heart, shown, byId[id], intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
 }
 
 @Composable
@@ -146,11 +173,15 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
     var reading by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val sheet = hrSheet(s, row, rounds, zone, failed = failed, bandFailed = bandFailed) { appLabel(context, it) }
+    val sheet = remember(s, row, rounds, zone, failed, bandFailed, context) {
+        hrSheet(s, row, rounds, zone, failed = failed, bandFailed = bandFailed) { appLabel(context, it) }
+    }
     Sheet(sessionName(s), onClose) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
             GroupedList(elevated = true) { sheet.facts.forEachIndexed { i, (k, v) -> FactRow(k, v, divider = i > 0) } }
+            sheet.miFitness?.let { MiFitnessDetails(it, elevated = true) }
+            if (sheet.earlier.isNotEmpty()) EarlierReadings(sheet.earlier, zone)
             val bounds = sheet.useRange
             if (sheet.reread || bounds != null) GroupedList(Modifier.padding(top = 20.dp), elevated = true) {
                 if (bounds != null) ActionRow(Icons.Check, "Use this time range", enabled = !confirming, divider = false) {
@@ -194,6 +225,34 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
             }
         }
     }
+}
+
+@Composable
+private fun EarlierReadings(readings: List<EarlierReading>, zone: ZoneId) {
+    var open by remember(readings) { mutableStateOf(false) }
+    GroupedList(Modifier.padding(top = 20.dp), elevated = true) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open = !open }
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(start = 16.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Earlier readings", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+            Text(readings.size.toString(), style = MaterialTheme.typography.bodyMedium, color = K.Muted)
+            Icon(Icons.ChevronRight, contentDescription = null, tint = K.Dim, modifier = Modifier.padding(start = 6.dp).size(14.dp).rotate(if (open) 90f else 0f))
+        }
+        if (open) {
+            LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                items(readings) { reading ->
+                    Column(Modifier.semantics(mergeDescendants = true) {}) {
+                        FieldRow(reading.timeIn(zone), note = reading.source) {
+                            Text("${reading.bpm} bpm", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = TABULAR))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (open) GroupFooter("These readings do not affect the workout average.")
 }
 
 fun sessionName(s: Session): String = s.programName ?: s.exerciseName ?: "Session"

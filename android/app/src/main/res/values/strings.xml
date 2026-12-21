@@ -2,4 +2,6 @@
     <string name="app_name">Khon Fitness</string>
     <string name="widget_description">Workout of the day with a Start button</string>
     <string name="window_widget_description">Eating window: open or closed, and the next change time</string>
+    <string name="mi_chart_label">Khon Fitness heart rate sync</string>
+    <string name="mi_chart_description">When you enable Automatic sync in Khon, Khon can open Mi Fitness and read its Health screen, calendar and heart rate chart. It scrolls and taps to find missing readings for saved swims and gym sessions. It saves matching times and heart rates only on this phone. Leave Mi Fitness to stop a scan.</string>
 </resources>

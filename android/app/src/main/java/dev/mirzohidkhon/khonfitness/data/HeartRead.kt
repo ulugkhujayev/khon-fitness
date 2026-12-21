@@ -127,6 +127,9 @@ fun hrRow(sessionId: String, range: HrRange, reading: HeartReading, now: Long, f
         else -> HrState.NONE
     }
     val filled = state == HrState.FILLED
+    val prior = from?.takeIf {
+        it.state != HrState.OFF && it.sessionId == sessionId && it.fromMs == range.fromMs && it.toMs == range.toMs
+    }
     return SessionHr(
         sessionId = sessionId, fromMs = range.fromMs, toMs = range.toMs, state = state,
         samples = formatSamples(reading.buckets), rawCount = reading.rawCount, sampleCount = reading.sampleCount,
@@ -134,6 +137,8 @@ fun hrRow(sessionId: String, range: HrRange, reading: HeartReading, now: Long, f
         firstMs = reading.firstMs, lastMs = reading.lastMs, maxGapSec = reading.maxGapSec,
         avgHr = reading.avgHr.takeIf { filled }, maxHr = reading.maxHr.takeIf { filled },
         fetchedAt = laterThan(from, now),
+        miFitness = prior?.miFitness,
+        earlier = prior?.earlier,
     )
 }
 
@@ -144,6 +149,14 @@ fun hrRow(sessionId: String, range: HrRange, reading: HeartReading, now: Long, f
 fun laterThan(row: SessionHr?, now: Long): Long =
     if (row == null || row.fetchedAt == Long.MAX_VALUE) now else maxOf(now, row.fetchedAt + 1)
 
+internal fun validBuckets(text: String, fromMs: Long, toMs: Long): Boolean {
+    if (fromMs < 0 || fromMs >= toMs) return false
+    val seconds = (toMs - fromMs - 1) / 1000 + 1
+    val samples = parseSamples(text) ?: return false
+    if (samples.any { it.offsetSec < 0 || it.offsetSec >= seconds || it.offsetSec % BUCKET_SEC != 0 || it.bpm !in BPM_MIN..BPM_MAX }) return false
+    return samples.zipWithNext().all { (a, b) -> b.offsetSec > a.offsetSec }
+}
+
 /**
  * Whether a heart rate row from a backup file holds what a read or "Remove" could have written: `fromMs < toMs`, one of
  * the four states, `fromMs` of 0 or more, samples that parse with every offset in seconds from 0 to below the range's
@@ -152,15 +165,11 @@ fun laterThan(row: SessionHr?, now: Long): Long =
  * `filled` with at least one sample and both values in that bpm range; `off` with no sample and no value.
  */
 fun validFileHr(row: SessionHr): Boolean {
-    if (row.fromMs < 0 || row.fromMs >= row.toMs) return false
-    val seconds = (row.toMs - row.fromMs - 1) / 1000 + 1
-    val samples = parseSamples(row.samples) ?: return false
-    if (samples.any { it.offsetSec < 0 || it.offsetSec >= seconds || it.offsetSec % BUCKET_SEC != 0 || it.bpm !in BPM_MIN..BPM_MAX }) return false
-    if (samples.zipWithNext().any { (a, b) -> b.offsetSec <= a.offsetSec }) return false
+    if (!validBuckets(row.samples, row.fromMs, row.toMs)) return false
     fun bpm(v: Int?) = v != null && v in BPM_MIN..BPM_MAX
     return when (row.state) {
-        HrState.FILLED -> samples.isNotEmpty() && bpm(row.avgHr) && bpm(row.maxHr)
-        HrState.OFF -> samples.isEmpty() && row.avgHr == null && row.maxHr == null
+        HrState.FILLED -> row.samples.isNotEmpty() && bpm(row.avgHr) && bpm(row.maxHr)
+        HrState.OFF -> row.samples.isEmpty() && row.avgHr == null && row.maxHr == null
         HrState.WAITING, HrState.NONE -> true
         else -> false
     }

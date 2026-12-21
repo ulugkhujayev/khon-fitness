@@ -275,7 +275,7 @@ internal class MiSync(
             } ?: continue
             if (!allowed() || i > 0 && !service.onMiScreen()) return
             schedule.attempted(scan, System.currentTimeMillis())
-            val result = withTimeoutOrNull(110_000) {
+            val result = withTimeoutOrNull(scan.chartTimeoutMs) {
                 val active = currentCoroutineContext().job
                 fun reading() = active.isActive && allowed()
                 val open = if (i == 0) host?.let { it::launchMiFitness } else null

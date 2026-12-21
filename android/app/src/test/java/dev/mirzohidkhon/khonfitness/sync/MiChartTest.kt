@@ -388,4 +388,35 @@ class MiChartTest {
             listOf(listOf(a, b, b), listOf(selection("10:03")), listOf(c), listOf(d)),
             mapOf(603 to 122))
     }
+
+    @Test fun aThreeHourWorkoutCanFinishAllConfirmationsWithinTheScanTimeout() = runBlocking {
+        val wide = chart.copy(width = 1500, labels = header + axes.mapIndexed { i, axis ->
+            axis.copy(left = 100 + i * 275, right = 200 + i * 275)
+        })
+        val plot = requireNotNull(wide.plot())
+        val scan = target.copy(minutes = (600 until 780).toList())
+        val points = scan.minutes.associateBy(plot::x)
+        assertEquals(150, points.size)
+        val phone = Screen(wide, wide) { tap ->
+            val minute = points.getValue(tap.x)
+            val time = "%02d:%02d".format(java.util.Locale.ROOT, minute / 60, minute % 60)
+            val labels = selection(time).labels.takeLast(2).map { it.copy(left = tap.x - 80, right = tap.x + 80) }
+            wide.copy(labels = wide.labels + labels)
+        }
+        var elapsed = 0L
+        val timed = object : MiPort by phone {
+            override suspend fun gesture(expected: MiScreen, touch: MiTouch): Boolean {
+                elapsed += 45
+                return phone.gesture(expected, touch)
+            }
+        }
+        val result = MiChartRun(timed) { elapsed += it }.read(scan, null, { elapsed < scan.chartTimeoutMs }) {
+            assertEquals(points.values.toSet(), it.keys)
+            it.size
+        }
+        assertEquals("Elapsed $elapsed ms, limit ${scan.chartTimeoutMs} ms", MiResult(MiSyncStatus.SAVED, 150), result)
+        assertEquals(299, phone.gestures.size)
+        assertEquals(111_865L, elapsed)
+        assertEquals(130_000L, scan.copy(minutes = (0 until 1440).toList()).chartTimeoutMs)
+    }
 }

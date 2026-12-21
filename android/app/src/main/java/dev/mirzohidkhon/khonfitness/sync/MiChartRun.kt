@@ -3,6 +3,11 @@ package dev.mirzohidkhon.khonfitness.sync
 import dev.mirzohidkhon.khonfitness.data.MiScan
 import kotlinx.coroutines.delay
 
+private const val CONFIRMATION_MS = 100L
+
+internal val MiScan.chartTimeoutMs: Long
+    get() = 110_000L + (minutes.size * CONFIRMATION_MS).coerceAtMost(20_000L)
+
 internal interface MiPort {
     fun screen(): MiScreen?
     suspend fun gesture(expected: MiScreen, touch: MiTouch): Boolean
@@ -124,7 +129,7 @@ internal class MiChartRun(private val port: MiPort, private val pause: suspend (
             fresh() ?: return interrupted
             pause(150)
             val second = fresh() ?: return interrupted
-            pause(100)
+            pause(CONFIRMATION_MS)
             val last = fresh() ?: return interrupted
             val tip = last.selection.tip ?: continue
             if (tip != second.selection.tip || tip.minute !in scan.minutes || !plot.near(tip.minute, x)) continue

@@ -617,6 +617,42 @@ measured value shows only where the typed one is empty. No data is better
 than wrong data. An uncertain time gives no range. A thin read gives no
 workout summary.
 
+### Automatic heart rate sync
+
+Open Settings → Heart rate data → Automatic sync. Read the explanation
+and choose Turn on. In Android Accessibility, enable Khon Fitness heart
+rate sync. Return to Khon and allow Health Connect to read heart rate.
+Allow background checks if your phone offers them. Android controls these
+permissions. You can use either source on its own.
+
+Khon checks finished swims and gym sessions from the last 30 days when
+you save a workout or open the app. This includes workouts whose first
+week of automatic retries ended without readings. If you allow background
+access, Khon requests a local check every 30 minutes. Android sets the
+exact time. A background check never opens another app.
+
+When readings are missing and the phone is unlocked, Khon can open
+Mi Fitness from Khon or use Mi Fitness while it is on screen. It looks
+for the Heart rate tile, selects the workout date and taps the daily
+chart. The scan runs visibly. Leave Mi Fitness to stop it. Khon returns
+to its own screen after a successful visit that it started. It can check
+up to three workout periods per visit. It defers other checks and retries
+missing data on later visits.
+
+The reader supports the English daily chart with month/day/year dates.
+It stops on unfamiliar screens. It needs a clock time and a pulse that
+stay together after a tap. It accepts a minute only if the entire minute
+belongs to one workout. It skips days with clock changes and preserves
+earlier readings. Review shows these minutes separately. A daily chart
+can have long gaps. Khon never estimates missing values or uses these
+minutes for workout averages or scores.
+
+Khon stores the matching readings on this phone. It sends no health data
+over the network. Mi Fitness controls its own cloud settings. Khon never
+changes them. Check the sync row for the latest result or lost access.
+To stop automatic sync, choose Turn off. This cancels scheduled checks
+and disconnects the chart reader. Saved readings stay in your history.
+
 ### Mi Fitness files
 
 Use Settings → Heart rate data → Import Mi Fitness file to add readings
@@ -712,8 +748,8 @@ from.
 Opening a saved swim in Review asks for a fresh read of that swim if
 its data is missing or incomplete. This includes older swims after the
 automatic retries stop. The app skips removed data and complete readings.
-An automatic read keeps the saved points if the new reading is still
-incomplete and has fewer samples.
+For swims and gym sessions, an automatic read keeps the saved points
+when an incomplete result loses samples or conflicts with saved values.
 
 Reread reads one session now, at any age and from any state. A filled row
 from the band stays when the new read is not filled: after a restored

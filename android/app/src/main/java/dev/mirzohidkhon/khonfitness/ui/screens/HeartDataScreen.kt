@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import dev.mirzohidkhon.khonfitness.KhonApp
@@ -33,6 +34,7 @@ import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.health.HcStatus
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthImport
+import dev.mirzohidkhon.khonfitness.sync.MiSyncState
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Icons
 import dev.mirzohidkhon.khonfitness.ui.components.*
@@ -83,12 +85,23 @@ fun HeartDataScreen(
         }
     }
 
+    val sync = (context.applicationContext as? KhonApp)?.miSync
+    val syncState = sync?.state?.collectAsStateWithLifecycle()?.value ?: MiSyncState()
     var status by remember { mutableStateOf(access.status()) }
     var granted by remember { mutableStateOf<Boolean?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    fun refreshAccess() {
+        sync?.refresh()
+        status = access.status()
+        refresh++
+    }
+    LifecycleResumeEffect(Unit) {
+        refreshAccess()
+        onPauseOrDispose { }
+    }
     val permLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { permissions ->
         if (HealthHeartSource.HEART_READ in permissions) heart.fillHeartRate()
-        refresh++
+        refreshAccess()
     }
     LaunchedEffect(refresh, status) {
         if (status == HcStatus.AVAILABLE) granted = runCatching { access.granted() }.getOrDefault(false)
@@ -104,6 +117,8 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
+            MiSyncSettings(syncState, status, onEnabled = { sync?.setEnabled(it) }, onRefresh = ::refreshAccess)
+            Spacer(Modifier.height(12.dp))
             key(sheetNo) { MiFitnessImport(vm.repo) }
             Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {
@@ -111,7 +126,7 @@ fun HeartDataScreen(
                     status, granted == true,
                     onStore = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                     onAllow = { permLauncher.launch(setOf(HealthHeartSource.HEART_READ)) },
-                    onCheckAgain = { status = access.status() },
+                    onCheckAgain = ::refreshAccess,
                     allowTitle = "Read heart rate",
                     allowLine = "Allow this app to read heart rate from Health Connect. Nothing is written back.",
                 )

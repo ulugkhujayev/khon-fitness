@@ -394,7 +394,12 @@ class KhonRepository(
     }
 
     suspend fun importMiFitness(preview: MiPreview): Boolean =
-        dao.importMiFitness(preview, zone, clocks) { generation }
+        dao.importMiFitness(preview, zone, clocks, { generation })
+
+    internal suspend fun pendingMiSync(): MiSyncWork = dao.pendingMiSync(zone(), clocks.wallMs(), generation)
+
+    internal suspend fun saveMiScan(scan: MiScan, values: Map<Int, Int>, allowed: () -> Boolean): Int =
+        dao.saveMiScan(scan, values.toMap(), zone, clocks, { generation }, allowed)
 
     fun sessionHr(sessionId: String): Flow<SessionHr?> =
         combine(dao.sessionHrFlow(sessionId), dao.swimSessionIds()) { row, swims ->

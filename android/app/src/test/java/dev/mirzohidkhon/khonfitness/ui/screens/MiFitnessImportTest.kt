@@ -149,6 +149,19 @@ class MiFitnessImportTest {
     }
     private fun absent(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
 
+    @Test fun automaticSyncStartsOffAndCancelDoesNotLaunchAnything() {
+        screen()
+        compose.onNodeWithText("Automatic sync").assertHasClickAction()
+        compose.onNodeWithText("Off").assertExists()
+        tap("Automatic sync")
+        waitText("Turn on")
+        shot("sync-off")
+        tap("Cancel")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Turn on").fetchSemanticsNodes().isEmpty() }
+        assertEquals(0, launches)
+        compose.onNodeWithText(action).assertIsEnabled()
+    }
+
     @Test fun localPickerHandlesCancellationAndBadFilesWithoutHealthConnect() {
         screen()
         waitText("No sessions in the last 30 days")
@@ -319,6 +332,8 @@ class MiFitnessImportTest {
         row("Pool swim").performClick()
         waitText("113 bpm")
         waitText("10:08")
+        compose.onNodeWithText("Mi Fitness readings").assertExists()
+        compose.onNodeWithText("Mi Fitness file").assertDoesNotExist()
         absent("No usable readings")
         absent("No readings")
         absent("Average")
@@ -389,6 +404,8 @@ class MiFitnessImportTest {
         waitText("113 bpm")
         compose.waitUntil(5_000) { fake.reached.isCompleted }
         waitText("10:08")
+        compose.onNodeWithText("Mi Fitness readings").assertExists()
+        compose.onNodeWithText("Mi Fitness file").assertDoesNotExist()
         absent("Checking heart rate")
         absent("No heart rate readings")
         absent("Avg heart rate")
@@ -402,24 +419,24 @@ class MiFitnessImportTest {
         shot("review-refresh")
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun shot(name: String) {
-        val dir = File("build/shots-mi")
-        if (!dir.isDirectory) return
-        compose.runOnIdle {
-            val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
-            val views = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as List<View>
-            val base = compose.activity.window.decorView
-            val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            for (view in views.filter { it.isShown }) {
-                val at = IntArray(2).also { view.getLocationOnScreen(it) }
-                canvas.save()
-                canvas.translate(at[0].toFloat(), at[1].toFloat())
-                view.draw(canvas)
-                canvas.restore()
-            }
-            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
+    private fun shot(name: String) = compose.runOnIdle { miShot(compose.activity, name) }
+}
+
+@Suppress("UNCHECKED_CAST")
+internal fun miShot(activity: ComponentActivity, name: String) {
+    val dir = File("build/shots-mi")
+    if (!dir.isDirectory) return
+    val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+    val views = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as List<View>
+    val base = activity.window.decorView
+    val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    for (view in views.filter { it.isShown }) {
+        val at = IntArray(2).also { view.getLocationOnScreen(it) }
+        canvas.save()
+        canvas.translate(at[0].toFloat(), at[1].toFloat())
+        view.draw(canvas)
+        canvas.restore()
     }
+    File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
 }

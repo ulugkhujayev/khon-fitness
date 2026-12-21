@@ -187,7 +187,7 @@ internal fun MiFitnessDetails(workout: MiWorkout, elevated: Boolean) {
     val offset = ZoneOffset.ofTotalSeconds(workout.offsetMinutes * 60)
     val summary = workout.average != null || workout.maximum != null
     val readings = workout.minutes.isNotEmpty()
-    val title = if (summary && !readings) "Mi Fitness summary" else "Mi Fitness file"
+    val title = if (summary && !readings) "Mi Fitness summary" else "Mi Fitness readings"
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
     Text(sourcePeriod(workout), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 8.dp))
     if (summary) {

@@ -95,10 +95,11 @@ object Routes {
 }
 
 @Composable
-fun KhonNav() {
+fun KhonNav(onDestination: (String?) -> Unit = {}) {
     val nav = rememberNavController()
     val vm: AppViewModel = viewModel()
     val entry by nav.currentBackStackEntryAsState()
+    LaunchedEffect(entry, onDestination) { onDestination(entry?.destination?.route) }
     val route = entry?.destination?.route ?: Routes.TODAY
     val stack by nav.currentBackStack.collectAsStateWithLifecycle()
     val tab = tabOf(stack.map { it.destination.route })

@@ -15,6 +15,7 @@ import dev.mirzohidkhon.khonfitness.data.WindowSince
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthSleepSource
 import dev.mirzohidkhon.khonfitness.timer.ServiceTimerControl
+import dev.mirzohidkhon.khonfitness.sync.MiSync
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -34,9 +35,18 @@ class KhonApp : Application() {
     val settings: DataStore<Preferences> by lazy { PreferenceDataStoreFactory.create(scope = scope) { preferencesDataStoreFile("settings") } }
     val maxHeartRate: MaxHeartRate by lazy { MaxHeartRate(settings) }
     val targets: Targets by lazy { Targets(settings) }
+    internal val miSync: MiSync by lazy { MiSync(this) }
     val repo: KhonRepository by lazy {
-        KhonRepository(db.dao(), WindowSince(settings), SessionOrigins(settings), requestFill = { heartFill.fillHeartRate() }, timer = ServiceTimerControl(this),
-            drainBand = { bandHrWriter.drained() }, importHeart = HeartSource { heartFill.importSource.records(it) })
+        KhonRepository(
+            db.dao(), WindowSince(settings), SessionOrigins(settings),
+            requestFill = {
+                heartFill.fillHeartRate()
+                scope.launch(Dispatchers.Main) { miSync.request() }
+            },
+            timer = ServiceTimerControl(this),
+            drainBand = { bandHrWriter.drained() },
+            importHeart = HeartSource { heartFill.importSource.records(it) },
+        )
     }
     /** The one writer of the band's live values in the process. */
     val bandHrWriter: BandHrWriter by lazy { repo.bandHrWriter(scope) }
@@ -45,6 +55,7 @@ class KhonApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (miSync.state.value.enabled) miSync.refresh()
         scope.launch { repo.seedIfEmpty() }
         scope.launch {
             // The widget must follow data changes even when Today navigates away immediately.

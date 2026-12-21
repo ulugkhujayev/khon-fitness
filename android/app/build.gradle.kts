@@ -17,8 +17,8 @@ android {
         applicationId = "dev.mirzohidkhon.khonfitness"
         minSdk = 28
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.10.2"
+        versionCode = 36
+        versionName = "0.10.3"
     }
 
     signingConfigs {

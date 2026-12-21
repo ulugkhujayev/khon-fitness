@@ -372,6 +372,24 @@ class HeartDataScreenTest {
         }
     }
 
+    @Test fun `resuming refreshes Health Connect and permission changes without a prompt`() {
+        var health = HcStatus.NOT_INSTALLED
+        var granted = false
+        access = HeartAccess({ health }, { granted })
+        screen()
+        shows("Get Health Connect")
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        health = HcStatus.AVAILABLE
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        shows("Read heart rate")
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        granted = true
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        gone("Read heart rate")
+        assertEquals(0, fill.asked.value)
+    }
+
     @Test fun `no Health Connect and no heart rate permission show the Import screen's card, heart rate alone works`() {
         access = HeartAccess({ HcStatus.NOT_INSTALLED }, { false })
         screen()

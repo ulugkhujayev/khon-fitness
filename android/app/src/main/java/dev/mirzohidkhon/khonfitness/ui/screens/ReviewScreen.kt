@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -66,8 +67,9 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
     val swim = s.itemType == ItemType.CARDIO && isSwim(exercise)
     val picture = remember(s, facts, logs, intervals, zone, swim) { workoutPicture(s, facts, logs, intervals, zone, swim) }
     val summary = hrLine(s, facts)
+    val imported = miFitnessOf(s, facts)
     val status = if (swim && hrState.second && picture != null) {
-        swimHeartStatus(s.id, picture, facts, heart)
+        swimHeartStatus(s.id, picture, facts, heart, imported != null)
     } else null
     Column(Modifier.fillMaxSize()) {
         EditorTopBar(back, s.programName ?: s.exerciseName ?: "Session", scrollPx = { scroll.value }, onBack = { leave { leave.pop() } })
@@ -79,8 +81,17 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
                 Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = hrSpoken(s, facts).orEmpty() })
             }
             status?.let { Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp)) }
+            if (imported != null) {
+                providerOrigin(facts)?.let {
+                    Text("Source · ${appLabel(LocalContext.current, it)}", style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
             Spacer(Modifier.height(16.dp))
             if (picture?.hasChart == true) HeartPicture(picture, Modifier.padding(bottom = 16.dp))
+            if (imported != null) {
+                MiFitnessDetails(imported, elevated = false)
+                Spacer(Modifier.height(16.dp))
+            }
             if (nightRows.isNotEmpty()) GroupedList(Modifier.padding(bottom = 16.dp)) {
                 nightRows.forEachIndexed { i, f -> NightReviewRow(f, muted = i > 0, divider = i > 0) }
             }
@@ -99,9 +110,16 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
     }
 }
 
+private fun providerOrigin(facts: HrFacts): String? = when (facts) {
+    is HrFacts.Filled -> facts.row.origin
+    is HrFacts.Waiting -> facts.row.origin
+    is HrFacts.None -> facts.row.origin
+    else -> null
+}
+
 @Composable
 private fun swimHeartStatus(
-    id: String, picture: WorkoutPicture, facts: HrFacts, heart: HeartFill,
+    id: String, picture: WorkoutPicture, facts: HrFacts, heart: HeartFill, hasImport: Boolean,
 ): String? {
     var response by remember(id, picture.range) { mutableStateOf<Pair<HrFacts, HrReread>?>(null) }
     LaunchedEffect(id, picture.range) {
@@ -109,6 +127,7 @@ private fun swimHeartStatus(
     }
     if (facts is HrFacts.Filled || facts == HrFacts.Removed) return null
     picture.partialBpm?.let { return "Partial heart rate · $it bpm" }
+    if (hasImport) return null
     val (before, result) = response ?: return "Checking heart rate…"
     return when (result.takeIf { facts == before }) {
         HrReread.FAILED, HrReread.BAND_FAILED -> "Could not read heart rate"

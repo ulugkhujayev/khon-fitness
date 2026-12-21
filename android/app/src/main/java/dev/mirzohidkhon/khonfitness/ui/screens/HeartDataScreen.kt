@@ -99,6 +99,8 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
+            key(sheetNo) { MiFitnessImport(vm.repo) }
+            Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {
                 HealthIntro(
                     status, granted == true,
@@ -151,6 +153,7 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
             GroupedList(elevated = true) { sheet.facts.forEachIndexed { i, (k, v) -> FactRow(k, v, divider = i > 0) } }
+            sheet.miFitness?.let { MiFitnessDetails(it, elevated = true) }
             val bounds = sheet.useRange
             if (sheet.reread || bounds != null) GroupedList(Modifier.padding(top = 20.dp), elevated = true) {
                 if (bounds != null) ActionRow(Icons.Check, "Use this time range", enabled = !confirming, divider = false) {

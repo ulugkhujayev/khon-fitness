@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
+import dev.mirzohidkhon.khonfitness.health.HealthImport
+import dev.mirzohidkhon.khonfitness.health.ImportDraft
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -92,6 +95,173 @@ class HeartFillTest {
     private val fails: suspend (HrRange) -> List<HeartRecord> = { error("provider failed") }
 
     private suspend fun awaitPasses(n: Int) { withTimeout(10_000) { fill.passes.first { it >= n } } }
+
+    @Test fun `a provider cancellation does not starve later workouts`() = runBlocking {
+        val first = gym("first", HrRange(at(16, 0), at(17, 0)))
+        val last = gym("last")
+        val partial = waitingRow(first.id, hrWindow(first, TEST_ZONE)!!)
+        dao.upsertSessionHr(partial)
+        heart.answer = { range ->
+            if (range.fromMs == first.startedAt) throw kotlinx.coroutines.CancellationException("provider stopped")
+            everyMinute(range)
+        }
+        fill.fillHeartRate()
+        awaitPasses(1)
+        assertEquals(partial, row(first.id))
+        assertEquals(HrState.FILLED, row(last.id)?.state)
+        assertTrue(runCatching { fill.rereadHeartRate(first.id) }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+
+    @Test fun `a stalled source releases the reader for the next session and a fresh retry`() = runBlocking {
+        val reader = HeartFill(dao, heart, scope, { repo.generation }, clocks, { zone }, readTimeoutMs = 250)
+        val first = swim("pool", HrRange(at(16, 0), at(16, 40)))
+        val next = gym("gym")
+        val partial = waitingRow(first.id, hrWindow(first, TEST_ZONE)!!)
+        dao.upsertSessionHr(partial)
+        heart.answer = { range ->
+            if (range.fromMs == first.startedAt) kotlinx.coroutines.awaitCancellation()
+            everyMinute(range)
+        }
+        withTimeout(5_000) {
+            reader.pass()
+            assertEquals(partial, row(first.id))
+            assertEquals(HrState.FILLED, row(next.id)?.state)
+            assertEquals(HrReread.FAILED, reader.refreshSwim(first.id))
+            val a = async { reader.rereadHeartRate(first.id) }
+            val b = async { reader.rereadHeartRate(first.id) }
+            assertEquals(HrReread.FAILED, a.await())
+            assertEquals(HrReread.FAILED, b.await())
+            assertEquals(4, heart.calls.size)
+            assertEquals(1, heart.maxActive)
+            assertEquals(0, heart.active)
+            assertEquals(partial, row(first.id))
+            heart.answer = { everyMinute(it) }
+            assertEquals(HrReread.FILLED, reader.rereadHeartRate(first.id))
+        }
+    }
+
+    @Test fun `a timed out import read keeps its draft and does not block another swim`() = runBlocking {
+        val reader = HeartFill(dao, heart, scope, { repo.generation }, clocks, { zone }, readTimeoutMs = 250)
+        fun draft(hour: Int) = ImportDraft(
+            "swim-$hour", Instant.ofEpochMilli(at(hour, 0)), Instant.ofEpochMilli(at(hour, 40)),
+            "Swim", "swim", null, null, emptyList(), listOf("mi"),
+        )
+        heart.answer = { range ->
+            if (range.fromMs == at(18, 0)) kotlinx.coroutines.awaitCancellation()
+            everyMinute(range)
+        }
+        val drafts = withTimeout(5_000) {
+            HealthImport.offered(listOf(draft(18), draft(16)), repo.importLocal(), reader.importSource)
+        }
+        assertEquals(draft(18), drafts.first())
+        assertEquals(130, drafts.last().avgHr)
+    }
+
+    @Test fun `caller cancellation is not a provider failure`() = runBlocking {
+        val s = swim()
+        heart.hold()
+        val request = async { fill.refreshSwim(s.id) }
+        withTimeout(5_000) { heart.reached.await() }
+        request.cancel()
+        request.join()
+        assertTrue(request.isCancelled)
+        assertEquals(0, heart.active)
+        assertNull(row(s.id))
+        heart.answer = { everyMinute(it) }
+        assertEquals(HrReread.FILLED, fill.refreshSwim(s.id))
+    }
+
+    private suspend fun swim(id: String = "pool", range: HrRange = gymRange): Session {
+        val exercise = Exercise("pool-training", "Swimming", Kind.CARDIO, modalityId = "swim")
+        dao.upsert(exercise)
+        val s = Session(id, localDate(range.fromMs, TEST_ZONE), range.fromMs, range.toMs, ItemType.CARDIO,
+            exerciseId = exercise.id, sourceId = "source-$id", timedFrom = range.fromMs, timedTo = range.toMs)
+        dao.upsert(s)
+        return s
+    }
+
+    @Test fun `an empty background read keeps the only partial swim recording`() = runBlocking {
+        val s = swim()
+        val partial = waitingRow(s.id).copy(origin = BAND_ORIGIN, origins = BAND_ORIGIN)
+        dao.upsertSessionHr(partial)
+        fill.pass()
+        assertEquals(partial, row(s.id))
+        heart.answer = { everyMinute(it, 135) }
+        fill.pass()
+        assertEquals(135, row(s.id)?.avgHr)
+    }
+
+    @Test fun `sparse swims keep their points as automatic retries expire`() = runBlocking {
+        val s = swim()
+        val partial = waitingRow(s.id)
+        dao.upsertSessionHr(partial)
+        clocks.pass(8 * DAY_MS)
+        fill.pass()
+        assertEquals(HrState.NONE, row(s.id)?.state)
+        assertEquals(partial.samples, row(s.id)?.samples)
+        fill.pass()
+        assertEquals(listOf(gymRange), heart.calls)
+    }
+
+    @Test fun `review finds late swim data at any age and skips complete or removed readings`() = runBlocking {
+        val end = at(18, 37, second = 20)
+        val range = HrRange(at(18, 0), end)
+        val s = swim(range = range)
+        clocks.wall = end + 31 * DAY_MS
+        fill.pass()
+        assertTrue(heart.calls.isEmpty())
+        heart.answer = { sparse(it) }
+        assertEquals(HrReread.NONE, fill.refreshSwim(s.id))
+        val partial = row(s.id)!!
+        assertEquals(3, partial.sampleCount)
+        assertNull(partial.avgHr)
+        heart.answer = fails
+        assertEquals(HrReread.FAILED, fill.refreshSwim(s.id))
+        assertEquals(partial, row(s.id))
+        heart.answer = { everyMinute(it, 129) }
+        assertEquals(HrReread.FILLED, fill.refreshSwim(s.id))
+        assertEquals(129, row(s.id)?.avgHr)
+        assertEquals(HrReread.DROPPED, fill.refreshSwim(s.id))
+        assertTrue(fill.removeHeartRate(s.id))
+        assertEquals(HrReread.DROPPED, fill.refreshSwim(s.id))
+        assertEquals(HrState.OFF, row(s.id)?.state)
+        assertEquals(List(3) { range }, heart.calls)
+        assertEquals(HrReread.FILLED, fill.rereadHeartRate(s.id))
+    }
+
+    @Test fun `review only reads a finished swim with trusted times and current date`() = runBlocking {
+        val s = swim()
+        for (invalid in listOf(
+            s.copy(exerciseId = null), s.copy(timedFrom = null), s.copy(finishedAt = null),
+            s.copy(date = "2026-11-21"), s.copy(timedTo = s.startedAt + MIN),
+            s.copy(timedTo = clocks.wall + 1, finishedAt = clocks.wall + 1),
+        )) {
+            dao.upsert(invalid)
+            assertEquals(HrReread.NO_RANGE, fill.refreshSwim(s.id))
+        }
+        assertTrue(heart.calls.isEmpty())
+        dao.upsert(s.copy(avgHr = 141))
+        dao.upsertSessionHr(filledRow(s.id, gymRange.copy(fromMs = s.startedAt - MIN)))
+        heart.answer = { everyMinute(it) }
+        assertEquals(HrReread.FILLED, fill.refreshSwim(s.id))
+        assertEquals(141, dao.session(s.id)?.avgHr)
+        assertEquals(130, row(s.id)?.avgHr)
+    }
+
+    @Test fun `removal during a review read also blocks a queued review read`() = runBlocking {
+        val s = swim()
+        heart.answer = { everyMinute(it) }
+        heart.hold()
+        val reading = async { fill.refreshSwim(s.id) }
+        withTimeout(5_000) { heart.reached.await() }
+        val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fill.refreshSwim(s.id) }
+        assertTrue(fill.removeHeartRate(s.id))
+        heart.release()
+        assertEquals(HrReread.DROPPED, reading.await())
+        assertEquals(HrReread.DROPPED, queued.await())
+        assertEquals(HrState.OFF, row(s.id)?.state)
+        assertEquals(listOf(gymRange), heart.calls)
+    }
 
     @Test fun `C23 a complete read writes only session_hr, the sessions and rounds stay byte-equal`() = runBlocking {
         gym("g")

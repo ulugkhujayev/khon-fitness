@@ -3,8 +3,13 @@ package dev.mirzohidkhon.khonfitness.ui.screens
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -22,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -30,6 +36,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.mirzohidkhon.khonfitness.KhonApp
 import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.health.HcStatus
+import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Routes
 import dev.mirzohidkhon.khonfitness.ui.theme.K
@@ -104,7 +111,15 @@ class HeartDataScreenTest {
         return SessionHr(s.id, r.fromMs, r.toMs, HrState.FILLED, "0:120,5:130", 412, 398, "com.mi.health", "com.mi.health", r.fromMs, r.toMs - 60_000, 45, avg, max, fetchedAt = r.toMs + 60_000)
     }
 
-    private fun state(s: Session, state: String) = filled(s).copy(state = state, avgHr = null, maxHr = null)
+    private fun partial(s: Session): SessionHr {
+        val range = hrWindow(s, zone)!!
+        return hrRow(s.id, range, readHeart(sparse(range), range), range.toMs, null)
+    }
+
+    private fun empty(s: Session, state: String): SessionHr {
+        val range = hrWindow(s, zone)!!
+        return SessionHr(s.id, range.fromMs, range.toMs, state, fetchedAt = range.toMs + WAITING_MS + 1)
+    }
 
     private var page by mutableStateOf<(@Composable () -> Unit)?>(null)
     private var round by mutableIntStateOf(0)
@@ -170,13 +185,13 @@ class HeartDataScreenTest {
         val open = gym("open", "Open", today).copy(finishedAt = null)
         io {
             listOf(push, run, pull, legs, arms, back, chest, old, open).forEach { dao.upsert(it) }
-            dao.upsertSessionHr(filled(push)); dao.upsertSessionHr(state(run, HrState.WAITING)); dao.upsertSessionHr(state(pull, HrState.NONE))
-            dao.upsertSessionHr(state(legs, HrState.OFF).copy(samples = "")); dao.upsertSessionHr(filled(back).copy(fromMs = filled(back).fromMs + 60_000))
+            dao.upsertSessionHr(filled(push)); dao.upsertSessionHr(partial(run)); dao.upsertSessionHr(empty(pull, HrState.NONE))
+            dao.upsertSessionHr(empty(legs, HrState.OFF)); dao.upsertSessionHr(filled(back).copy(fromMs = filled(back).fromMs + 60_000))
             dao.upsertSessionHr(filled(old))
         }
         screen()
-        waitSaid("Chest,")
-        val expect = listOf("Push" to "average 128, maximum 164 beats per minute", "Zone 2 run" to "Waiting for data", "Pull" to "No data", "Legs" to "Removed",
+        waitSaid(", No readings")
+        val expect = listOf("Push" to "average 128, maximum 164 beats per minute", "Zone 2 run" to "Partial data", "Pull" to "No readings", "Legs" to "Removed",
             "Arms" to "Not read", "Back" to "Not read", "Chest" to "No time range")
         val tops = expect.map { (name, stateText) ->
             val node = said("$name,").single()
@@ -185,6 +200,8 @@ class HeartDataScreenTest {
             node.boundsInRoot.top
         }
         assertEquals(tops.sorted(), tops)
+        compose.onNodeWithText("Partial data", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("No readings", useUnmergedTree = true).assertExists()
         assertTrue(said("Old,").isEmpty()); assertTrue(said("Open,").isEmpty())
         compose.onNodeWithText("avg\u00A0128 · max\u00A0164", useUnmergedTree = true).assertExists()
     }
@@ -199,11 +216,13 @@ class HeartDataScreenTest {
         fake.hold()
         click("Read again")
         reached()
+        shows("Reading heart rate")
         assertTrue(disabled("Read again"))
         click("Read again")
         assertTrue(disabled("Read again"))
         fake.release()
         shows("Health Connect did not answer")
+        gone("Reading heart rate")
         assertTrue(!disabled("Read again"))
         assertEquals(1, fake.calls.size)
         shows("128 bpm"); shows("412 read · 398 used")
@@ -215,14 +234,50 @@ class HeartDataScreenTest {
         assertTrue(texts("avg 140 · max 140 bpm").isEmpty())
     }
 
-    @Test fun `a sparse read shows the waiting row, and a session deleted during a read closes the sheet`() {
+    @Test fun `an empty swim gets partial data after sync and keeps it through a failed retry`() {
+        val day = today.minusDays(8)
+        val swim = Session("s", day.iso(), t(7, 0, day), t(7, 31, day), ItemType.CARDIO, exerciseName = "Swim",
+            sourceId = "pool", timedFrom = t(7, 0, day), timedTo = t(7, 30, day), avgHr = 151)
+        io { dao.upsert(swim); dao.upsertSessionHr(empty(swim, HrState.NONE)) }
+        screen()
+        waitSaid(", No readings")
+        openSheet("Swim")
+        shows("No usable readings")
+        shows("Sync your band")
+        assertTrue(texts("Reading heart rate").isEmpty())
+        fake.answer = { sparse(it) }
+        click("Read again")
+        shows("3 read · 3 used")
+        shows("$COMPLETE_INSTANTS readings from one source")
+        waitSaid(", Partial data")
+        assertTrue(texts("151 bpm").isEmpty())
+        fake.answer = { throw IllegalStateException("no provider") }
+        fake.hold()
+        click("Read again")
+        reached()
+        shows("Reading heart rate")
+        gone("Sync your band")
+        click("Read again")
+        fake.release()
+        shows(failure)
+        gone("Reading heart rate")
+        shows("3 read · 3 used")
+        assertEquals(2, fake.calls.size)
+        fake.answer = { everyMinute(it, bpm = 136) }
+        click("Read again")
+        shows("136 bpm")
+        gone(failure)
+        waitSaid("average 136, maximum 136 beats per minute")
+    }
+
+    @Test fun `a sparse read shows partial data, and a session deleted during a read closes the sheet`() {
         val push = gym("g", "Push", yesterday)
         io { dao.upsert(push) }
         screen()
         openSheet("Push")
         fake.answer = { r -> sparse(r) }
         click("Read again")
-        shows("Waiting for data")
+        shows("Partial data")
         readDone()
         assertTrue(texts("No data yet").isEmpty())
         fake.hold()
@@ -418,6 +473,23 @@ class HeartDataScreenTest {
 
     private val failure = "Health Connect did not answer"
 
+    @Test fun `provider cancellation reports a failed manual read and leaves the sheet ready to retry`() {
+        val push = gym("g", "Push", yesterday)
+        val row = filled(push)
+        io { dao.upsert(push); dao.upsertSessionHr(row) }
+        screen()
+        openSheet("Push")
+        fake.answer = { throw kotlinx.coroutines.CancellationException("provider stopped") }
+        click("Read again")
+        readDone()
+        assertEquals(row, io2 { dao.sessionHr(push.id) })
+        assertTrue(texts(failure).isNotEmpty())
+        fake.answer = { everyMinute(it, 142) }
+        click("Read again")
+        shows("142 bpm")
+        gone(failure)
+    }
+
     @Test fun `C32 a failed band read says Khon could not read its stored band heart rate, a Health Connect failure keeps its line`() {
         val push = gym("g", "Push", yesterday)
         io { dao.upsert(push); dao.upsertSessionHr(filled(push)) }
@@ -452,11 +524,20 @@ class HeartDataScreenTest {
         shows("130 bpm")
     }
 
-    @Test fun `a late failure after the sheet closed shows nothing when it opens again`() {
-        lateFailure { closeSheet(); gone("Time range") }
+    @Test fun `closing the sheet cancels the read and reopening allows a new read`() {
+        lateFailure {
+            shows("Reading heart rate")
+            closeSheet()
+            gone("Time range")
+            compose.waitUntil(5_000) { compose.waitForIdle(); fake.active == 0 }
+        }
         openSheet("Push")
         readDone()
         assertTrue(texts(failure).isEmpty())
+        assertTrue(texts("Reading heart rate").isEmpty())
+        fake.answer = { everyMinute(it, bpm = 145) }
+        click("Read again")
+        shows("145 bpm")
     }
 
     @Test fun `a late failure after a delete shows nothing, also when the session comes back`() {
@@ -508,8 +589,8 @@ class HeartDataScreenTest {
         assertEquals(2, fake.calls.size)
         assertTrue(texts("No data yet").isEmpty()); assertTrue(texts("avg 150 · max 150 bpm").isEmpty()); assertTrue(texts(failure).isEmpty())
 
-        io { dao.upsertSessionHr(state(push, HrState.WAITING)) }
-        shows("Waiting for data")
+        io { dao.upsertSessionHr(partial(push)) }
+        shows("Partial data")
         answers += { throw IllegalStateException("no provider") }; answers += { r -> everyMinute(r, bpm = 160) }
         fake.hold()
         click("Read again")
@@ -593,8 +674,43 @@ class HeartDataScreenTest {
         assertTrue(texts("150 bpm").isEmpty()); assertTrue(texts("141 bpm").isEmpty())
     }
 
+    @Test fun `only a heart permission grant requests a fill and row changes do not repeat it`() {
+        var result = emptySet<String>()
+        val registry = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                    dispatchResult(requestCode, result)
+                }
+            }
+        }
+        val push = gym("g", "Push", yesterday)
+        io { dao.upsert(push) }
+        access = HeartAccess.withPermissions({ HcStatus.AVAILABLE }, { result })
+        show {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                HeartDataScreen(vm, rememberNavController(), heart = fill, access = access)
+            }
+        }
+        shows("Allow")
+        click("Allow")
+        result = setOf("unrelated")
+        click("Allow")
+        shows("Allow")
+        assertEquals(0, fill.asked.value)
+        result = setOf(HealthHeartSource.HEART_READ)
+        click("Allow")
+        gone("Allow")
+        assertEquals(1, fill.asked.value)
+        waitSaid(", No readings")
+        io { dao.upsertSessionHr(filled(push)) }
+        waitSaid("average 128")
+        screen()
+        waitSaid("average 128")
+        assertEquals(1, fill.asked.value)
+    }
+
     @Test fun `a read works with heart rate access only`() {
-        access = HeartAccess.withPermissions({ HcStatus.AVAILABLE }, { setOf(dev.mirzohidkhon.khonfitness.health.HealthHeartSource.HEART_READ) })
+        access = HeartAccess.withPermissions({ HcStatus.AVAILABLE }, { setOf(HealthHeartSource.HEART_READ) })
         val push = gym("g", "Push", yesterday)
         io { dao.upsert(push) }
         fake.answer = { r -> everyMinute(r, bpm = 133) }

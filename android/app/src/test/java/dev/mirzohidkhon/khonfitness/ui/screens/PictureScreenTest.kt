@@ -29,6 +29,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -56,6 +57,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
@@ -103,6 +105,8 @@ class PictureScreenTest {
     }
     private fun picture(f: PictureFixture) = workoutPicture(f.session, hrFacts(f.session, f.row, zone), f.logs, f.rounds, zone)!!
 
+    private val source = FakeHeart()
+    private val fill by lazy { app.repo.heartFill(source, app.scope) }
     private var reviewId by mutableStateOf("")
     private fun review(id: String, scale: Float = 1f) {
         reviewId = id
@@ -110,7 +114,7 @@ class PictureScreenTest {
             val d = LocalDensity.current
             val config = Configuration(LocalConfiguration.current).apply { fontScale = scale }
             CompositionLocalProvider(LocalDensity provides Density(d.density, scale), LocalConfiguration provides config) {
-                KhonTheme { Surface(Modifier.fillMaxSize(), color = K.Bg, contentColor = K.Text) { if (reviewId.isNotEmpty()) ReviewScreen(vm, rememberNavController(), reviewId) } }
+                KhonTheme { Surface(Modifier.fillMaxSize(), color = K.Bg, contentColor = K.Text) { if (reviewId.isNotEmpty()) ReviewScreen(vm, rememberNavController(), reviewId, fill) } }
             }
         }
     }
@@ -264,6 +268,142 @@ class PictureScreenTest {
         compose.runOnIdle { shown = p.copy(bands = emptyList()) }
         img = image()
         assertTrue("bands removed: the band check still passes", bandMisses(img, plot, plot.bandHeights()).isNotEmpty())
+    }
+
+    private val pool = Exercise("pool", "Pool swim", Kind.CARDIO, modalityId = "swim")
+    private val start = day.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+    private val end = start + 2_240_000L
+    private val swim = Session(
+        "swim", day.iso(), start, end, ItemType.CARDIO, exerciseId = pool.id, exerciseName = pool.name,
+        sourceId = "import", timedFrom = start, timedTo = end, timeSec = 2240, distanceM = 1000, laps = 40, poolLength = 25,
+    )
+
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test fun `a saved swim shows a single reading as partial without a summary`() {
+        io {
+            dao.upsert(pool)
+            dao.upsert(swim)
+            dao.upsertSessionHr(SessionHr(swim.id, start, end, HrState.NONE, "480:127", rawCount = 1, sampleCount = 1, fetchedAt = end))
+        }
+        review(swim.id)
+        waitFor("37 min 20 s")
+        waitFor("Partial heart rate")
+        assertTrue(chartShown())
+        assertTrue(shows("127 bpm"))
+        assertFalse(shows("Avg heart rate"))
+        assertTrue(shows("3:44 /100 m"))
+        val spoken = compose.onNodeWithTag(HEART_PICTURE_TAG).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+        assertTrue(spoken.contains("Partial heart rate, 127 beats per minute"))
+        assertTrue(spoken.contains("Gaps show missing readings"))
+        assertFalse(spoken.contains("highest"))
+        swimShot("single")
+    }
+
+    private fun swimShot(name: String) {
+        val dir = File("build/shots-swim")
+        if (!dir.isDirectory) return
+        val image = compose.nodeImage(compose.activity.window.decorView, compose.onRoot())
+        File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test fun `swim waits for the exercise then reads once per visit despite new stamps`() {
+        val row = SessionHr(swim.id, start, end, HrState.WAITING, fetchedAt = end)
+        io {
+            dao.upsert(swim.copy(avgHr = 137))
+            dao.upsertSessionHr(row)
+        }
+        source.answer = {
+            listOf(HeartRecord("mi", listOf(HeartPoint(start, 110), HeartPoint(start + 60_000, 142), HeartPoint(start + 125_000, 123))))
+        }
+        review(swim.id, scale = 1.3f)
+        waitFor("avg 137 bpm")
+        assertTrue(source.calls.isEmpty())
+        io { dao.upsert(pool) }
+        waitFor("Partial heart rate · 110 to 142 bpm")
+        assertTrue(chartShown())
+        assertTrue(shows("avg 137 bpm"))
+        assertFalse(shows("max 142"))
+        swimShot("partial")
+        io { dao.upsertSessionHr(row.copy(samples = "600:136", rawCount = 1, sampleCount = 1, fetchedAt = end + 1)) }
+        waitFor("Partial heart rate · 136 bpm")
+        assertEquals(listOf(HrRange(start, end)), source.calls)
+        compose.runOnIdle { reviewId = "" }
+        compose.waitForIdle()
+        source.answer = { range ->
+            listOf(HeartRecord("mi", (range.fromMs until range.toMs step 5000).mapIndexed { i, ms -> HeartPoint(ms, 125 + i % 20) }))
+        }
+        compose.runOnIdle { reviewId = swim.id }
+        waitFor("avg 137 · max 144 bpm")
+        assertTrue(chartShown())
+        assertFalse(shows("Partial heart rate"))
+        assertEquals(listOf(HrRange(start, end), HrRange(start, end)), source.calls)
+        swimShot("complete")
+        io { assertTrue(fill.removeHeartRate(swim.id)) }
+        compose.waitUntil(5_000) { !chartShown() }
+        assertTrue(shows("avg 137 bpm"))
+        assertFalse(shows("Partial heart rate") || shows("Checking heart rate") || shows("No heart rate"))
+        source.answer = { emptyList() }
+        io { assertEquals(HrReread.WAITING, fill.rereadHeartRate(swim.id)) }
+        waitFor("No heart rate readings")
+        assertEquals(3, source.calls.size)
+    }
+
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test fun `swim reports a failed read until fresh data arrives and checks a changed range`() {
+        io { dao.upsert(pool); dao.upsert(swim) }
+        source.hold()
+        source.answer = { error("offline") }
+        review(swim.id)
+        waitFor("Checking heart rate")
+        compose.waitUntil(5_000) { source.reached.isCompleted }
+        source.release()
+        waitFor("Could not read heart rate")
+        assertFalse(chartShown() || shows("bpm"))
+        swimShot("failed")
+        io { dao.upsertSessionHr(SessionHr(swim.id, start, end, HrState.WAITING, fetchedAt = end)) }
+        waitFor("No heart rate readings")
+        assertFalse(shows("Could not read"))
+        assertEquals(1, source.calls.size)
+        source.answer = { emptyList() }
+        source.hold()
+        io { dao.upsert(swim.copy(timedFrom = start + 60_000)) }
+        compose.waitUntil(5_000) { source.reached.isCompleted }
+        assertEquals(HrRange(start + 60_000, end), source.calls.last())
+        source.release()
+        waitFor("No heart rate readings")
+        assertFalse(shows("Waiting") || shows("Checking"))
+        assertFalse(chartShown() || shows("bpm"))
+        swimShot("empty")
+        val oldDay = day.minusDays(10)
+        val oldStart = oldDay.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        val oldEnd = oldStart + (end - start)
+        source.hold()
+        io { dao.upsert(swim.copy(date = oldDay.iso(), startedAt = oldStart, finishedAt = oldEnd, timedFrom = oldStart, timedTo = oldEnd)) }
+        compose.waitUntil(5_000) { source.reached.isCompleted }
+        waitFor("Checking heart rate")
+        source.release()
+        waitFor("No heart rate readings")
+        io { assertEquals(HrState.NONE, dao.sessionHr(swim.id)?.state) }
+        assertFalse(shows("Waiting") || shows("Checking"))
+        assertEquals(3, source.calls.size)
+    }
+
+    @Test fun `duration alone and other sports do not trigger swim reads`() {
+        io {
+            dao.upsert(pool)
+            dao.upsert(swim.copy(timedFrom = null, timedTo = null))
+            dao.upsert(pool.copy(id = "run", name = "Run", modalityId = "run"))
+            dao.upsert(swim.copy(id = "run", exerciseId = "run", exerciseName = "Run", sourceId = "run"))
+            dao.upsertSessionHr(SessionHr("run", start, end, HrState.WAITING, "0:127", fetchedAt = end))
+        }
+        review(swim.id)
+        waitFor("3:44 /100 m")
+        assertFalse(shows("heart rate") || chartShown())
+        compose.runOnIdle { reviewId = "run" }
+        waitFor("Run")
+        assertFalse(shows("heart rate") || chartShown())
+        assertTrue(source.calls.isEmpty())
     }
 
     private fun assertExistingGym() {

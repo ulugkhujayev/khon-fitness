@@ -1,5 +1,6 @@
 package dev.mirzohidkhon.khonfitness.data
 
+import dev.mirzohidkhon.khonfitness.health.HealthImport
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -8,6 +9,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
@@ -140,6 +143,7 @@ class KhonRepository(
     private val requestFill: () -> Unit = {},
     private val timer: TimerControl = TimerControl.None,
     private val drainBand: suspend () -> Unit = {},
+    private val importHeart: HeartSource? = null,
 ) {
     private val generationCounter = AtomicLong()
 
@@ -424,20 +428,30 @@ class KhonRepository(
     suspend fun importDraft(d: dev.mirzohidkhon.khonfitness.health.ImportDraft, ex: Exercise): ImportResult {
         val pendingAtSubmit = timer.resultPending()
         val fields = ex.fieldList
+        val swim = d.modalityId == "swim" || ex.modalityId == "swim"
         val pool = d.poolLength ?: 25
         val laps = when { "laps" !in fields -> null; d.laps != null -> d.laps; d.distanceM != null -> d.distanceM / pool; else -> null }
         val session = Session(
             id = newId(), date = d.date.iso(), startedAt = d.start.toEpochMilli(), finishedAt = d.end.toEpochMilli(), itemType = ItemType.CARDIO,
-            exerciseId = ex.id, exerciseName = ex.name, timeSec = d.seconds, distanceM = d.distanceM, avgHr = d.avgHr,
+            exerciseId = ex.id, exerciseName = ex.name, timeSec = d.seconds, distanceM = d.distanceM, avgHr = d.avgHr.takeUnless { swim },
             laps = laps, poolLength = if (laps != null) pool else null, sourceId = d.mergedIds.joinToString(","),
             note = if (d.origins.size > 1) "From " + d.originLabel else "",
             timedFrom = d.start.toEpochMilli(), timedTo = d.end.toEpochMilli(),
         )
-        val hrs = dev.mirzohidkhon.khonfitness.health.HealthImport.intervalHeartRates(d, ex)
-        val logs = hrs.mapIndexed { i, hr -> IntervalLog(newId(), session.id, i, avgHr = hr) }
+        val hrs = HealthImport.intervalHeartRates(d, ex)
+        val logs = hrs.mapIndexed { i, hr -> IntervalLog(newId(), session.id, i, avgHr = hr.takeUnless { swim }) }
+        val measurement = when {
+            !swim -> null
+            d.modalityId == "swim" || importHeart == null -> d.swimHeart
+            else -> withContext(Dispatchers.IO) { HealthImport.swimDraft(d, importHeart).swimHeart }
+        }
+        val heart = measurement?.let {
+            val now = clocks.wallMs()
+            if (it.range.toMs > now) null else hrRow(session.id, it.range, it.reading, now, null)
+        }
         beforeImportAdmission()
         val result = timerLock.withLock {
-            dao.insertImportedSession(session, logs, d.records, { pendingAtSubmit || timer.resultPending() }, zone, afterImportChecks)
+            dao.insertImportedSession(session, logs, d.records, { pendingAtSubmit || timer.resultPending() }, zone, afterImportChecks, heart)
         }
         if (result == ImportResult.SAVED) requestFill()
         return result

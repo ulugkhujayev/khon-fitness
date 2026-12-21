@@ -542,6 +542,12 @@ show one row per work interval for manual entry.
   import stores the band's start and end as its range and asks for a heart
   rate fill. A timer that still runs does not block an import, so that case
   still gives two sessions.
+- For a pool or open water swim, Import reads heart rate over the full
+  range after it groups overlapping workouts. A record can start before
+  the swim. Only readings from the swim count, up to but excluding its
+  end. The draft shows an average only for a complete reading. Confirming
+  the draft saves the readings and the swim together. The editable
+  average fields stay empty, including those for individual rounds.
 - A failed write leaves nothing of its draft. "Import all" goes on with the
   next draft, and the list is read again after each import or batch. The
   Import screen asks for one heart rate fill each time it opens.
@@ -608,8 +614,8 @@ values it stored itself during a timer run (`band_hr`), for the time range
 of each workout. It reads only, writes only `session_hr`, and never writes a
 column the owner can type into. A typed value shows where it exists; a
 measured value shows only where the typed one is empty. No data is better
-than wrong data: an uncertain time gives no range, and a thin read shows
-nothing.
+than wrong data. An uncertain time gives no range. A thin read gives no
+workout summary.
 
 Clocks. A wall time counts as a clock fact only when the wall clock and
 elapsed realtime moved by the same amount since the anchor, within 2 s. A
@@ -650,6 +656,11 @@ band values alone, and only when they are complete and the session has no
 a `filled` row exists, without band values, or when the band values cannot
 be read, the read writes nothing and does not count as a try.
 
+The app gives each heart rate source call 15 seconds after it acquires
+the read lock. A timeout keeps the saved readings and lets the next
+workout proceed. A provider cancellation also leaves the rest of the
+automatic batch eligible for reads.
+
 One runner reads, one read at a time. Gym Finish, cardio Save, and the app
 coming to the foreground (at most once per 10 minutes of elapsed time) ask
 it to run; none of them waits. A pass first deletes each row that is not
@@ -659,6 +670,12 @@ It never reads off or none. A result is written only when, in its
 transaction, the session still exists, no import or reset ran since the
 read began, the range is unchanged, and the row is the one the read started
 from.
+
+Opening a saved swim in Review asks for a fresh read of that swim if
+its data is missing or incomplete. This includes older swims after the
+automatic retries stop. The app skips removed data and complete readings.
+An automatic read keeps the saved points if the new reading is still
+incomplete and has fewer samples.
 
 Reread reads one session now, at any age and from any state. A filled row
 from the band stays when the new read is not filled: after a restored
@@ -685,8 +702,8 @@ nothing. The maximum is always the measured one.
   owner typed.
 - Settings has a "Heart rate data" row. Its screen lists the finished
   sessions of the last 30 days, newest first: the name over the date, and
-  the state on the right ("avg 128 · max 164", "Waiting for data", "No
-  data", "Removed", "Not read", "No time range"). A tap opens a sheet with
+  the state on the right ("avg 128 · max 164", "Partial data", "No
+  readings", "Removed", "Not read", "No time range"). A tap opens a sheet with
   the facts of the read: the range as clock times, readings read and used,
   first and last reading, the longest gap, each work round's average, the
   source app and other apps seen, average and maximum. A fact without a
@@ -696,8 +713,11 @@ nothing. The maximum is always the measured one.
   owner typed one.
 - The sheet has "Read again" (not without a range) and "Remove" (only
   while a row that is not off exists; it asks first). After "Read again"
-  the rows show the state: the new facts, "Waiting for data", "No data",
-  or "Not read". A read that fails shows one line: "Khon could not read
+  the rows show the latest facts. "Partial data" means the app has some
+  usable readings but too few or too short a span for a summary.
+  "No readings" means none matched. The sheet explains how to retry after
+  sync. Only an active request shows "Reading heart rate…".
+  A read that fails shows one line: "Khon could not read
   its stored band heart rate" when the stored band values could not be
   read, else "Health Connect did not answer". The line belongs to the open sheet, its range, and the row it
   showed at the tap. Remove, "Use this time range", a range change (also
@@ -710,11 +730,14 @@ nothing. The maximum is always the measured one.
   accepts shows its start and finish as clock times and that action.
 - Without Health Connect or without the heart rate permission, the screen
   shows the Import screen's card for that case. It asks only for heart
-  rate.
+  rate. Granting access starts a new pass.
 
 Review of a finished session with a range shows its heart rate as one
-picture. What it shows comes from `hrFacts` alone, so a stale, removed, or
-waiting row shows nothing. With a filled row, a chart sits under the header
+picture. A stale or removed row shows nothing. For swims, Review labels
+incomplete readings "Partial heart rate" and shows the available points.
+These readings do not count toward scores, load or the measured maximum.
+If the swim has no readings, Review shows the read status.
+With a filled row, a chart sits under the header
 figures: the buckets as a curve, cut where two neighbors are more than 60 s
 apart (a lone bucket is a dot), a tick at the bottom at each set check
 inside the range (gym), and a band behind each timed round (cardio). Nothing

@@ -12,12 +12,18 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Length
 import dev.mirzohidkhon.khonfitness.BuildConfig
+import dev.mirzohidkhon.khonfitness.KhonApp
 import dev.mirzohidkhon.khonfitness.data.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+
+data class SwimHeart(val range: HrRange, val reading: HeartReading)
 
 /** One band session that is not in the app yet. */
 data class ImportDraft(
@@ -35,6 +41,7 @@ data class ImportDraft(
     val mergedIds: List<String> = listOf(sourceId),
     val strength: Boolean = false,
     val records: List<BandRecord> = listOf(BandRecord(sourceId, start.toEpochMilli(), end.toEpochMilli(), modalityId)),
+    val swimHeart: SwimHeart? = null,
 ) {
     val date: LocalDate get() = start.atZone(ZoneId.systemDefault()).toLocalDate()
     val seconds: Int get() = ChronoUnit.SECONDS.between(start, end).toInt()
@@ -110,8 +117,12 @@ object HealthImport {
 
     private suspend fun sessionRecords(context: Context, days: Long): List<ExerciseSessionRecord> {
         val end = Instant.now(); val start = end.minus(days, ChronoUnit.DAYS)
-        return client(context).readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(start, end))).records
-            .filter { BuildConfig.DEBUG || it.metadata.dataOrigin.packageName != context.packageName }
+        val client = client(context)
+        val range = TimeRangeFilter.between(start, end)
+        return readEveryPage { token ->
+            val page = client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range, pageToken = token))
+            page.records to page.pageToken
+        }.filter { BuildConfig.DEBUG || it.metadata.dataOrigin.packageName != context.packageName }
     }
 
     private fun recordDraft(rec: ExerciseSessionRecord): ImportDraft {
@@ -125,29 +136,72 @@ object HealthImport {
         )
     }
 
-    suspend fun offered(records: List<ImportDraft>, local: ImportLocal, enrich: suspend (ImportDraft) -> ImportDraft = { it }): List<ImportDraft> =
-        mergeOverlaps(records.filter { d -> d.records.all(local::available) }.map { enrich(it) })
+    suspend fun offered(
+        records: List<ImportDraft>, local: ImportLocal, swimHeart: HeartSource? = null,
+        enrich: suspend (ImportDraft) -> ImportDraft = { it },
+    ): List<ImportDraft> {
+        val available = records.filter { d -> d.records.all(local::available) }.map { enrich(it) }
+        val merged = mergeOverlaps(available)
+        if (swimHeart == null) return merged
+        val byId = available.associateBy { it.sourceId }
+        return merged.map { d ->
+            if (d.modalityId != "swim") d else swimDraft(d, swimHeart, byId)
+        }
+    }
+
+    internal suspend fun swimDraft(
+        draft: ImportDraft, source: HeartSource, byId: Map<String, ImportDraft> = emptyMap(),
+    ): ImportDraft {
+        val range = HrRange(draft.start.toEpochMilli(), draft.end.toEpochMilli())
+        if (range.lengthMs !in CARDIO_RANGE_MS) return draft
+        val records = try {
+            source.records(range)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HealthReadFailed) {
+            e.band.takeIf { readHeart(it, range).complete } ?: return draft
+        } catch (_: Exception) {
+            return draft
+        }
+        val members = draft.mergedIds.mapNotNull(byId::get)
+        val ranked = if (members.size <= 1) draft else {
+            val health = records.filterNot { it.origin == BAND_ORIGIN }
+            val counts = members.associate { d ->
+                val start = d.start.toEpochMilli()
+                val end = d.end.toEpochMilli()
+                d.sourceId to health.sumOf { record -> record.samples.count { it.timeMs in start until end } }
+            }
+            mergeOverlaps(members, counts).single()
+        }
+        val reading = readHeart(records, range)
+        if (reading.sampleCount == 0) return ranked
+        return ranked.copy(avgHr = reading.avgHr.takeIf { reading.complete }, swimHeart = SwimHeart(range, reading))
+    }
 
     /** Sessions from the last [days] days that the app has not imported yet. */
-    suspend fun drafts(context: Context, days: Long, local: suspend () -> ImportLocal): List<ImportDraft> {
+    suspend fun drafts(context: Context, days: Long, local: suspend () -> ImportLocal): List<ImportDraft> = withContext(Dispatchers.IO) {
         val c = client(context)
         val records = sessionRecords(context, days).map(::recordDraft)
-        return offered(records, local()) { d ->
+        val heart = (context.applicationContext as KhonApp).heartFill.importSource
+        offered(records, local(), heart) { d ->
             val range = TimeRangeFilter.between(d.start, d.end)
-            val distance = runCatching { c.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), range))[DistanceRecord.DISTANCE_TOTAL]?.inMeters }.getOrNull()
+            val distance = runCatching { c.aggregate(AggregateRequest(setOf(DistanceRecord.DISTANCE_TOTAL), range))[DistanceRecord.DISTANCE_TOTAL]?.inMeters }
+                .getOrNull()?.toInt()?.takeIf { it > 0 }
+            if (d.modalityId == "swim") return@offered d.copy(distanceM = distance)
             val samples = runCatching { c.readRecords(ReadRecordsRequest(HeartRateRecord::class, range)).records.flatMap { r -> r.samples.map { it.time to it.beatsPerMinute.toInt() } }.sortedBy { it.first } }.getOrDefault(emptyList())
-            d.copy(distanceM = distance?.toInt()?.takeIf { it > 0 }, avgHr = samples.takeIf { it.isNotEmpty() }?.let { s -> s.map { it.second }.average().toInt() }, hrSamples = samples)
+            d.copy(distanceM = distance, avgHr = samples.takeIf { it.isNotEmpty() }?.let { s -> s.map { it.second }.average().toInt() }, hrSamples = samples)
         }
     }
 
     /** The band and the watch both record the same workout. Sessions that overlap in time become one draft. */
-    fun mergeOverlaps(drafts: List<ImportDraft>): List<ImportDraft> {
+    fun mergeOverlaps(drafts: List<ImportDraft>, sampleCounts: Map<String, Int> = emptyMap()): List<ImportDraft> {
+        fun count(d: ImportDraft) = sampleCounts[d.sourceId] ?: d.hrSamples.size
         val out = mutableListOf<ImportDraft>()
         for (d in drafts.sortedWith(compareBy<ImportDraft>({ it.start }, { it.end }, { it.sourceId }))) {
             val i = out.indexOfFirst { o -> o.modalityId == d.modalityId && d.start < o.end && d.end > o.start }
             if (i < 0) { out += d; continue }
             val o = out[i]
-            val base = if (d.hrSamples.size > o.hrSamples.size) d else o
+            val base = if (count(d) > count(o)) d else o
             val other = if (base === d) o else d
             out[i] = base.copy(
                 start = minOf(o.start, d.start), end = maxOf(o.end, d.end),

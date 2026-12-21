@@ -4,6 +4,7 @@ import android.app.Application
 import dev.mirzohidkhon.khonfitness.data.BandHrWriter
 import dev.mirzohidkhon.khonfitness.data.CombinedHeartSource
 import dev.mirzohidkhon.khonfitness.data.HeartFill
+import dev.mirzohidkhon.khonfitness.data.HeartSource
 import dev.mirzohidkhon.khonfitness.data.KhonDatabase
 import dev.mirzohidkhon.khonfitness.data.KhonRepository
 import dev.mirzohidkhon.khonfitness.data.MaxHeartRate
@@ -35,7 +36,7 @@ class KhonApp : Application() {
     val targets: Targets by lazy { Targets(settings) }
     val repo: KhonRepository by lazy {
         KhonRepository(db.dao(), WindowSince(settings), SessionOrigins(settings), requestFill = { heartFill.fillHeartRate() }, timer = ServiceTimerControl(this),
-            drainBand = { bandHrWriter.drained() })
+            drainBand = { bandHrWriter.drained() }, importHeart = HeartSource { heartFill.importSource.records(it) })
     }
     /** The one writer of the band's live values in the process. */
     val bandHrWriter: BandHrWriter by lazy { repo.bandHrWriter(scope) }

@@ -49,10 +49,28 @@ private fun spokenAvgMax(avg: Int?, max: Int?): String? {
 
 fun hrSpoken(s: Session, facts: HrFacts): String? = spokenAvgMax(shownAvgHr(s, facts), shownMaxHr(facts))
 
+private val HrFacts.incompleteRow: SessionHr?
+    get() = when (this) {
+        is HrFacts.Waiting -> row
+        is HrFacts.None -> row
+        else -> null
+    }
+
+private fun incompleteLabel(row: SessionHr) = if (row.sampleCount > 0) "Partial data" else "No readings"
+
+private fun incompleteHint(row: SessionHr): String {
+    val reason = if (row.sampleCount > 0) {
+        "A summary needs at least $COMPLETE_INSTANTS readings from one source spanning at least half the time range."
+    } else {
+        "No usable readings matched this time range."
+    }
+    return "$reason Sync your band, then tap Read again."
+}
+
 fun hrStateText(s: Session, facts: HrFacts): String = when (facts) {
     is HrFacts.Filled -> avgMax(facts.row.avgHr, facts.row.maxHr) ?: "No data"
-    is HrFacts.Waiting -> "Waiting for data"
-    is HrFacts.None -> "No data"
+    is HrFacts.Waiting -> incompleteLabel(facts.row)
+    is HrFacts.None -> incompleteLabel(facts.row)
     HrFacts.Removed -> "Removed"
     HrFacts.NotRead -> "Not read"
     HrFacts.NoRange -> "No time range"
@@ -82,12 +100,7 @@ fun gapText(sec: Int): String = when {
 fun hrFactRows(s: Session, facts: HrFacts, rounds: List<IntervalLog>, zone: ZoneId, appLabel: (String) -> String): List<Pair<String, String>> {
     val rows = mutableListOf<Pair<String, String>>()
     hrWindow(s, zone)?.let { rows += "Time range" to clockRange(it.fromMs, it.toMs, zone) }
-    val row = when (facts) {
-        is HrFacts.Filled -> facts.row
-        is HrFacts.Waiting -> facts.row
-        is HrFacts.None -> facts.row
-        else -> null
-    }
+    val row = (facts as? HrFacts.Filled)?.row ?: facts.incompleteRow
     if (facts !is HrFacts.Filled) rows += "Heart rate" to hrStateText(s, facts)
     if (row != null) {
         if (row.rawCount > 0) rows += "Readings" to "${row.rawCount} read · ${row.sampleCount} used"
@@ -128,7 +141,7 @@ fun hrSheet(
         line = when {
             bandFailed -> "Khon could not read its stored band heart rate"
             failed -> "Health Connect did not answer"
-            else -> null
+            else -> facts.incompleteRow?.let(::incompleteHint)
         },
     )
 }

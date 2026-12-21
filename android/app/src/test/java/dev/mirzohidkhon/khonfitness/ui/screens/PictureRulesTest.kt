@@ -61,6 +61,28 @@ class PictureRulesTest {
         assertNull(workoutPicture(unfinished, hrFacts(unfinished, row(buckets, r = range), zone), emptyList(), emptyList(), zone))
     }
 
+    @Test fun `only swim charts use partial readings and only inside the range`() {
+        val session = cardioFixture(day, zone).session
+        val samples = listOf(
+            HrSample(-5, 120), HrSample(0, 120), HrSample(60, 143), HrSample(125, 130),
+            HrSample(130, 231), HrSample(135, 29), HrSample(2280, 190),
+        )
+        for (state in listOf(HrState.WAITING, HrState.NONE)) {
+            val partial = row(samples, session, state)
+            val facts = hrFacts(session, partial, zone)
+            val picture = workoutPicture(session, facts, emptyList(), emptyList(), zone, swim = true)!!
+            assertEquals(listOf(samples.slice(1..2), listOf(samples[3])), picture.curve)
+            assertEquals("120 to 143", picture.partialBpm)
+            assertFalse(workoutPicture(session, facts, emptyList(), emptyList(), zone)!!.hasChart)
+            assertTrue(pictureBuckets(facts).isEmpty())
+            assertNull(measuredMaxHr(listOf(session), listOf(partial), session.finishedAt!!, zone))
+            assertTrue(scoreRows(session, null, facts, emptyList(), 180).isEmpty())
+            assertNull(sessionLoad(session, facts, 180))
+            assertNull(hrLine(session, facts))
+            assertEquals("avg 137 bpm", hrLine(session.copy(avgHr = 137), facts))
+        }
+    }
+
     @Test fun `marks are the stamped done sets inside the range in time order`() {
         val logs = listOf(
             set("a", 0, from + 20 * MIN),

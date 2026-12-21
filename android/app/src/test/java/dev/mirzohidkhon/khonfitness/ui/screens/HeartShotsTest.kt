@@ -111,6 +111,8 @@ class HeartShotsTest {
         dao.upsertSessionHr(SessionHr("push", pf.fromMs, pf.toMs, HrState.FILLED, "0:120,5:130", 520, 509, "com.mi.health", "com.mi.health", pf.fromMs + 3_000, pf.toMs - 60_000, 30, 128, 164, fetchedAt = pf.toMs + 60_000))
         val ul = hrWindow(pull, zone)!!
         dao.upsertSessionHr(SessionHr("pull", ul.fromMs, ul.toMs, HrState.WAITING, "0:110,960:118,1200:121", 3, 3, "com.mi.health", "com.mi.health", ul.fromMs, ul.fromMs + 1_200_000, 960, fetchedAt = ul.toMs + 60_000))
+        val sf = hrWindow(swim, zone)!!
+        dao.upsertSessionHr(SessionHr(swim.id, sf.fromMs, sf.toMs, HrState.NONE, fetchedAt = sf.toMs + WAITING_MS + 1))
         val rf = hrWindow(run, zone)!!
         dao.upsertSessionHr(SessionHr("run", rf.fromMs, rf.toMs, HrState.OFF, fetchedAt = rf.toMs + 60_000))
     }
@@ -125,7 +127,7 @@ class HeartShotsTest {
     private fun listAndSheets(tag: String) {
         seed()
         screen()
-        waitSaid("Easy swim,")
+        waitSaid(", No readings")
         shot("$tag-1-list")
         compose.onNodeWithContentDescription("Bike intervals,", substring = true).performSemanticsAction(SemanticsActions.OnClick)
         waitText("Also seen")
@@ -148,24 +150,38 @@ class HeartShotsTest {
         shot("360-f1.3-3-sheet-use-range")
     }
 
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi") fun sheetWaiting() {
+    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi") fun sheetPartial() {
         seed()
         screen()
         waitSaid("Pull day,")
         compose.onNodeWithContentDescription("Pull day,", substring = true).performSemanticsAction(SemanticsActions.OnClick)
-        waitText("Waiting for data")
+        waitText("readings from one source")
         Thread.sleep(400)
-        shot("360-f1.0-4-sheet-waiting")
+        shot("360-f1.0-4-sheet-partial")
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi", fontScale = 1.3f) fun sheetEmpty() {
+        seed()
+        screen()
+        waitSaid(", No readings")
+        compose.onNodeWithContentDescription("Easy swim,", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+        waitText("No usable readings")
+        shot("360-f1.3-sheet-empty")
     }
 
     @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi") fun sheetFailed() {
-        fill = app.repo.heartFill(FakeHeart { throw IllegalStateException("no provider") }, scope)
+        val fake = FakeHeart { throw IllegalStateException("no provider") }
+        fake.hold()
+        fill = app.repo.heartFill(fake, scope)
         seed()
         screen()
         waitSaid("Pull day,")
         compose.onNodeWithContentDescription("Pull day,", substring = true).performSemanticsAction(SemanticsActions.OnClick)
-        waitText("Waiting for data")
+        waitText("readings from one source")
         compose.onNodeWithText("Read again").performSemanticsAction(SemanticsActions.OnClick)
+        waitText("Reading heart rate")
+        shot("360-f1.0-sheet-reading")
+        fake.release()
         waitText("Health Connect did not answer")
         Thread.sleep(400)
         shot("360-f1.0-11-sheet-failed")

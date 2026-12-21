@@ -19,13 +19,16 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import dev.mirzohidkhon.khonfitness.KhonApp
 import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.LeaveIfSessionMissing
 import dev.mirzohidkhon.khonfitness.ui.Routes
 import dev.mirzohidkhon.khonfitness.ui.components.*
 import dev.mirzohidkhon.khonfitness.ui.theme.K
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * A saved session read-only, from Today's Review or the Review row of a finished session's screen: the date over its
@@ -33,13 +36,21 @@ import kotlinx.coroutines.flow.map
  * no Delete here; History's entry keeps them. Back names the screen under it ([reviewBack]).
  */
 @Composable
-fun ReviewScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
+fun ReviewScreen(
+    vm: AppViewModel, nav: NavHostController, sessionId: String,
+    heart: HeartFill = vm.getApplication<KhonApp>().heartFill,
+) {
+    key(sessionId) { ReviewSession(vm, nav, sessionId, heart) }
+}
+
+@Composable
+private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: String, heart: HeartFill) {
     val sessionState by remember(sessionId) { vm.repo.session(sessionId).map { it to true } }.collectAsStateWithLifecycle(null to false)
     val session = sessionState.first
     LeaveIfSessionMissing(nav, "review/{id}", sessionId, loaded = sessionState.second, missing = session == null)
     val logs by vm.repo.setLogs(sessionId).collectAsStateWithLifecycle(emptyList())
     val intervals by vm.repo.intervalLogs(sessionId).collectAsStateWithLifecycle(emptyList())
-    val hrRow by remember(sessionId) { vm.repo.sessionHr(sessionId) }.collectAsStateWithLifecycle(null)
+    val hrState by remember(sessionId) { vm.repo.sessionHr(sessionId).map { it to true } }.collectAsStateWithLifecycle(null to false)
     val modalities by vm.modalities.collectAsStateWithLifecycle()
     val exercises by vm.exercises.collectAsStateWithLifecycle()
     val nights by vm.nights.collectAsStateWithLifecycle()
@@ -47,19 +58,28 @@ fun ReviewScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
     val back = remember(sessionId) { reviewBack(nav.previousBackStackEntry?.destination?.route) }
     val leave = rememberExitGuard(nav)
     val s = session ?: return
-    val picture = rememberWorkoutPicture(vm, s, logs, intervals)
     val zone = java.time.ZoneId.systemDefault()
-    val facts = hrFacts(s, hrRow, zone)
+    val facts = hrFacts(s, hrState.first, zone)
     val nightRows = nightReviewRows((nights as? NightsState.Loaded)?.nights?.get(s.date.toDate()), zone)
     val scroll = rememberScrollState()
     val exercise = exercises.find { it.id == s.exerciseId }
-    val swim = isSwim(exercise)
+    val swim = s.itemType == ItemType.CARDIO && isSwim(exercise)
+    val picture = remember(s, facts, logs, intervals, zone, swim) { workoutPicture(s, facts, logs, intervals, zone, swim) }
+    val summary = hrLine(s, facts)
+    val status = if (swim && hrState.second && picture != null) {
+        swimHeartStatus(s.id, picture, facts, heart)
+    } else null
     Column(Modifier.fillMaxSize()) {
         EditorTopBar(back, s.programName ?: s.exerciseName ?: "Session", scrollPx = { scroll.value }, onBack = { leave { leave.pop() } })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Text(statLine(s, logs, swim), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR), color = K.Muted, modifier = Modifier.padding(top = 2.dp, bottom = if (hrLine(s, facts) == null) 16.dp else 0.dp))
-            hrLine(s, facts)?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR), color = K.Muted, modifier = Modifier.padding(top = 2.dp, bottom = 16.dp).semantics { contentDescription = hrSpoken(s, facts).orEmpty() }) }
+            val stats = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR)
+            Text(statLine(s, logs, swim), style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp))
+            summary?.let {
+                Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = hrSpoken(s, facts).orEmpty() })
+            }
+            status?.let { Text(it, style = stats, color = K.Muted, modifier = Modifier.padding(top = 2.dp)) }
+            Spacer(Modifier.height(16.dp))
             if (picture?.hasChart == true) HeartPicture(picture, Modifier.padding(bottom = 16.dp))
             if (nightRows.isNotEmpty()) GroupedList(Modifier.padding(bottom = 16.dp)) {
                 nightRows.forEachIndexed { i, f -> NightReviewRow(f, muted = i > 0, divider = i > 0) }
@@ -67,7 +87,7 @@ fun ReviewScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
             if (s.itemType == ItemType.PROGRAM) reviewExercises(logs).forEach { sets -> ExerciseReview(sets) }
             if (s.itemType == ItemType.PROGRAM) picture?.let { SetsInOrder(it.rows) }
             else CardioReview(s, facts, intervals, exercise?.let { ex -> modalities.find { it.id == ex.modalityId }?.name }, swim)
-            if (s.itemType == ItemType.CARDIO) ReviewScores(vm, s, exercises.find { it.id == s.exerciseId }, facts, intervals)
+            if (s.itemType == ItemType.CARDIO) ReviewScores(vm, s, exercise, facts, intervals)
             if (s.note.isNotBlank() || s.effort != null) {
                 SectionTitle("Notes", Modifier.padding(top = 12.dp))
                 GroupedList {
@@ -76,6 +96,24 @@ fun ReviewScreen(vm: AppViewModel, nav: NavHostController, sessionId: String) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun swimHeartStatus(
+    id: String, picture: WorkoutPicture, facts: HrFacts, heart: HeartFill,
+): String? {
+    var response by remember(id, picture.range) { mutableStateOf<Pair<HrFacts, HrReread>?>(null) }
+    LaunchedEffect(id, picture.range) {
+        response = facts to withContext(Dispatchers.IO) { heart.refreshSwim(id) }
+    }
+    if (facts is HrFacts.Filled || facts == HrFacts.Removed) return null
+    picture.partialBpm?.let { return "Partial heart rate · $it bpm" }
+    val (before, result) = response ?: return "Checking heart rate…"
+    return when (result.takeIf { facts == before }) {
+        HrReread.FAILED, HrReread.BAND_FAILED -> "Could not read heart rate"
+        HrReread.NO_RANGE, HrReread.FILLED -> null
+        else -> "No heart rate readings"
     }
 }
 

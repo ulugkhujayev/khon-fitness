@@ -1,11 +1,14 @@
 package dev.mirzohidkhon.khonfitness.ui.screens
 
+import dev.mirzohidkhon.khonfitness.data.BPM_MAX
+import dev.mirzohidkhon.khonfitness.data.BPM_MIN
 import dev.mirzohidkhon.khonfitness.data.HrFacts
 import dev.mirzohidkhon.khonfitness.data.HrRange
 import dev.mirzohidkhon.khonfitness.data.HrSample
 import dev.mirzohidkhon.khonfitness.data.IntervalLog
 import dev.mirzohidkhon.khonfitness.data.ItemType
 import dev.mirzohidkhon.khonfitness.data.Session
+import dev.mirzohidkhon.khonfitness.data.SessionHr
 import dev.mirzohidkhon.khonfitness.data.SetLog
 import dev.mirzohidkhon.khonfitness.data.SetStatus
 import dev.mirzohidkhon.khonfitness.data.hrWindow
@@ -39,6 +42,7 @@ data class WorkoutPicture(
     val startClock: String,
     val endClock: String,
     val spoken: String,
+    val partialBpm: String? = null,
 ) {
     val hasChart: Boolean get() = curve.isNotEmpty()
 }
@@ -54,6 +58,10 @@ fun HrRange.holds(ms: Long): Boolean = ms >= fromMs && ms < toMs
 /** The [rowBuckets] of a filled fact inside its range, by offset; empty for any other fact. */
 fun pictureBuckets(facts: HrFacts): List<HrSample> {
     val row = (facts as? HrFacts.Filled)?.row ?: return emptyList()
+    return chartBuckets(row)
+}
+
+private fun chartBuckets(row: SessionHr): List<HrSample> {
     val range = HrRange(row.fromMs, row.toMs)
     return rowBuckets(row).filter { range.holds(bucketAtMs(range, it)) }.sortedBy { it.offsetSec }
 }
@@ -135,16 +143,30 @@ fun setMarkRows(range: HrRange, marked: List<SetLog>, buckets: List<HrSample>, z
     }
 }
 
-fun workoutPicture(session: Session, facts: HrFacts, logs: List<SetLog>, rounds: List<IntervalLog>, zone: ZoneId): WorkoutPicture? {
+fun workoutPicture(
+    session: Session, facts: HrFacts, logs: List<SetLog>, rounds: List<IntervalLog>, zone: ZoneId, swim: Boolean = false,
+): WorkoutPicture? {
     val range = hrWindow(session, zone) ?: return null
     if (facts is HrFacts.NoRange) return null
-    val buckets = pictureBuckets(facts)
+    val partial = if (swim && session.itemType == ItemType.CARDIO) when (facts) {
+        is HrFacts.Waiting -> facts.row
+        is HrFacts.None -> facts.row
+        else -> null
+    } else null
+    val buckets = if (partial == null) pictureBuckets(facts) else chartBuckets(partial).filter { it.bpm in BPM_MIN..BPM_MAX }
+    val partialBpm = if (partial != null && buckets.isNotEmpty()) {
+        val low = buckets.minOf { it.bpm }
+        val high = buckets.maxOf { it.bpm }
+        if (low == high) "$low" else "$low to $high"
+    } else null
     val gym = session.itemType == ItemType.PROGRAM
     val marked = if (gym) setMarks(range, logs) else emptyList()
     val bands = if (gym) emptyList() else roundBands(range, rounds)
     val startClock = clockAt(range.fromMs, zone)
     val endClock = clockAt(range.toMs, zone)
-    val spoken = if (buckets.isEmpty()) "" else listOfNotNull(
+    val spoken = if (partialBpm != null) {
+        "Partial heart rate, $partialBpm beats per minute. Gaps show missing readings between $startClock and $endClock."
+    } else if (buckets.isEmpty()) "" else listOfNotNull(
         "Heart rate from $startClock to $endClock",
         "lowest ${buckets.minOf { it.bpm }} beats per minute",
         "highest ${buckets.maxOf { it.bpm }} beats per minute",
@@ -160,5 +182,6 @@ fun workoutPicture(session: Session, facts: HrFacts, logs: List<SetLog>, rounds:
         startClock = startClock,
         endClock = endClock,
         spoken = spoken,
+        partialBpm = partialBpm,
     )
 }

@@ -6,7 +6,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,29 +28,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.mirzohidkhon.khonfitness.data.IntervalLog
-import dev.mirzohidkhon.khonfitness.data.Session
-import dev.mirzohidkhon.khonfitness.data.SetLog
-import dev.mirzohidkhon.khonfitness.data.hrFacts
-import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.components.GroupedList
 import dev.mirzohidkhon.khonfitness.ui.components.SectionTitle
 import dev.mirzohidkhon.khonfitness.ui.components.axisWidth
 import dev.mirzohidkhon.khonfitness.ui.theme.Inter
 import dev.mirzohidkhon.khonfitness.ui.theme.K
-import java.time.ZoneId
 
 const val HEART_PICTURE_TAG = "heart-picture"
 private const val PICTURE_HEIGHT = 190
 private const val AXIS_GAP = 8
-
-@Composable
-fun rememberWorkoutPicture(vm: AppViewModel, s: Session, logs: List<SetLog>, rounds: List<IntervalLog>): WorkoutPicture? {
-    val row by remember(s.id) { vm.repo.sessionHr(s.id) }.collectAsStateWithLifecycle(null)
-    val zone = ZoneId.systemDefault()
-    return remember(s, row, logs, rounds, zone) { workoutPicture(s, hrFacts(s, row, zone), logs, rounds, zone) }
-}
 
 @Composable
 fun HeartPicture(p: WorkoutPicture, modifier: Modifier = Modifier) {

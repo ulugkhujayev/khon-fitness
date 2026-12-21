@@ -9,6 +9,8 @@ internal interface MiPort {
 }
 
 internal class MiChartRun(private val port: MiPort, private val pause: suspend (Long) -> Unit = { delay(it) }) {
+    private data class Frame(val screen: MiScreen, val selection: MiSelection)
+
     private val interrupted = MiResult(MiSyncStatus.INTERRUPTED)
     private val unsupported = MiResult(MiSyncStatus.UNSUPPORTED)
 
@@ -70,53 +72,66 @@ internal class MiChartRun(private val port: MiPort, private val pause: suspend (
             frame = awaitScreen { it.plot()?.date == scan.day } ?: return interrupted
         }
         val plot = frame.plot()?.takeIf { it.date == scan.day } ?: return unsupported
-        fun fresh(): MiScreen? = if (!allowed()) null else port.screen()?.takeIf {
-            it.window == frame.window && it.width == frame.width && it.height == frame.height && it.plot() == plot
+        val observed = mutableMapOf<Int, Int>()
+        val disputed = mutableSetOf<Int>()
+        val confirmed = mutableMapOf<Int, Int>()
+        var previousTap: MiTouch? = null
+
+        fun fresh(): Frame? {
+            if (!allowed()) return null
+            val screen = port.screen() ?: return null
+            if (screen.window != frame.window || screen.width != frame.width || screen.height != frame.height ||
+                screen.plot() != plot) return null
+            val selection = screen.selection(plot)
+            if (previousTap != null) {
+                for ((minute, bpm) in selection.readings) {
+                    if (observed.getOrPut(minute) { bpm } != bpm) disputed += minute
+                }
+            }
+            return Frame(screen, selection)
         }
 
         pause(400)
-        val values = mutableMapOf<Int, Int>()
-        var previousTap: MiTouch? = null
         for (x in scan.minutes.map(plot::x).distinct()) {
             val tap = MiTouch(x, plot.y)
             var before = fresh() ?: return interrupted
             // The two labels change independently. Require both to disappear before a new selection.
-            if (before.hasSelection(plot)) {
+            if (before.selection.present) {
                 var cleared = false
                 for (attempt in 1..2) {
-                    if (!allowed() || !port.gesture(before, previousTap ?: tap)) return interrupted
+                    if (!allowed() || !port.gesture(before.screen, previousTap ?: tap)) return interrupted
                     pause(150)
                     val first = fresh() ?: return interrupted
                     pause(90)
                     before = fresh() ?: return interrupted
-                    if (!before.hasSelection(plot)) {
-                        if (first.hasSelection(plot)) {
+                    if (!before.selection.present) {
+                        if (first.selection.present) {
                             pause(90)
                             before = fresh() ?: return interrupted
-                            if (before.hasSelection(plot)) return interrupted
+                            if (before.selection.present) return interrupted
                         }
                         cleared = true
                         break
                     }
                 }
-                if (!cleared) return if (values.isEmpty()) MiResult(MiSyncStatus.NO_READINGS) else interrupted
+                if (!cleared) {
+                    return if (confirmed.keys.all { it in disputed }) MiResult(MiSyncStatus.NO_READINGS) else interrupted
+                }
             }
-            if (!allowed() || !port.gesture(before, tap)) return interrupted
+            if (!allowed() || !port.gesture(before.screen, tap)) return interrupted
             previousTap = tap
             pause(165)
-            val first = fresh() ?: return interrupted
+            fresh() ?: return interrupted
             pause(150)
             val second = fresh() ?: return interrupted
-            val tip = second.tip(plot) ?: continue
-            if (tip != first.tip(plot)) {
-                pause(100)
-                val last = fresh() ?: return interrupted
-                if (last.tip(plot) != tip) continue
-            }
-            if (tip.minute !in scan.minutes || !plot.near(tip.minute, x)) continue
-            if (values.getOrPut(tip.minute) { tip.bpm } != tip.bpm) return interrupted
+            pause(100)
+            val last = fresh() ?: return interrupted
+            val tip = last.selection.tip ?: continue
+            if (tip != second.selection.tip || tip.minute !in scan.minutes || !plot.near(tip.minute, x)) continue
+            confirmed[tip.minute] = tip.bpm
         }
         if (fresh() == null) return interrupted
+        val values = confirmed - disputed
         if (values.isEmpty()) return MiResult(MiSyncStatus.NO_READINGS)
         val count = save(values)
         return if (count > 0) MiResult(MiSyncStatus.SAVED, count) else interrupted

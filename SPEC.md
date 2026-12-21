@@ -645,6 +645,8 @@ It stops if another window covers the path. It reads screen text only
 from Mi Fitness. The previous time and pulse must disappear before Khon
 can accept another pair. The new pair must stay together after the tap.
 Khon keeps a minute only if it falls entirely inside one workout.
+If the chart shows two different pulses for one minute, Khon skips that
+minute for the rest of the scan. It keeps the other verified readings.
 
 Khon saves the time zone offset when a workout starts. For imported
 workouts, Khon uses the original offset when available. For older entries,

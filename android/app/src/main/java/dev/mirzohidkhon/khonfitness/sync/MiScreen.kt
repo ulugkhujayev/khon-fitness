@@ -45,6 +45,11 @@ internal data class MiLabel(
 
 internal data class MiTip(val minute: Int, val bpm: Int)
 
+internal data class MiSelection(val fieldCount: Int, val readings: List<MiTip>) {
+    val present get() = fieldCount > 0
+    val tip get() = if (fieldCount == 2) readings.singleOrNull() else null
+}
+
 internal data class MiPlot(
     val date: LocalDate, val dateTap: MiTouch, val left: Int, val right: Int, val top: Int, val bottom: Int,
 ) {
@@ -100,17 +105,19 @@ internal data class MiScreen(val window: Int, val width: Int, val height: Int, v
             (timePattern.matches(label.text) || bpmPattern.matches(label.text))
     }.distinct()
 
-    fun hasSelection(plot: MiPlot) = selectionFields(plot).isNotEmpty()
-
-    fun tip(plot: MiPlot): MiTip? {
-        val tips = selectionFields(plot)
-        val bpm = tips.singleOrNull { bpmPattern.matches(it.text) } ?: return null
-        val minute = tips.singleOrNull { timePattern.matches(it.text) } ?: return null
-        if (abs(minute.x - bpm.x) > width / 20 || abs(minute.y - bpm.y) > height / 16) return null
+    fun selection(plot: MiPlot): MiSelection {
+        val fields = selectionFields(plot)
+        val minute = fields.singleOrNull { timePattern.matches(it.text) }
+            ?: return MiSelection(fields.size, emptyList())
         val index = minute.text.take(2).toInt() * 60 + minute.text.takeLast(2).toInt()
-        val value = bpmPattern.matchEntire(bpm.text)!!.groupValues[1].toInt()
-        if (abs(plot.x(index) - minute.x) > width / 7 || value !in BPM_MIN..BPM_MAX) return null
-        return MiTip(index, value)
+        if (abs(plot.x(index) - minute.x) > width / 7) return MiSelection(fields.size, emptyList())
+        val readings = fields.mapNotNull { field ->
+            val bpm = bpmPattern.matchEntire(field.text)?.groupValues?.get(1)?.toInt() ?: return@mapNotNull null
+            if (bpm !in BPM_MIN..BPM_MAX || abs(minute.x - field.x) > width / 20 ||
+                abs(minute.y - field.y) > height / 16) return@mapNotNull null
+            MiTip(index, bpm)
+        }
+        return MiSelection(fields.size, readings)
     }
 
     fun calendarAction(day: LocalDate): MiTouch? {

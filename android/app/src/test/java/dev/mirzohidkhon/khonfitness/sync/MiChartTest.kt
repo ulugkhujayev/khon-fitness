@@ -54,15 +54,15 @@ class MiChartTest {
 
     @Test fun onlyAnExactTooltipCountsIncludingTheKnownInvertedBounds() {
         val plot = requireNotNull(chart.plot())
-        assertEquals(MiTip(600, 122), selection().tip(plot))
+        assertEquals(MiTip(600, 122), selection().selection(plot).tip)
         val latest = chart.copy(labels = chart.labels + listOf(
             MiLabel("122 BPM", 72, 450, 1008, 576), MiLabel("04/18 10:00", 72, 588, 1008, 641)))
-        assertNull(latest.tip(plot))
-        for (bpm in listOf(29, 231)) assertNull(selection(bpm = bpm).tip(plot))
-        assertNull(selection("10:67").tip(plot))
-        assertNull(selection("16:43").tip(plot))
-        assertNull(selection().copy(labels = selection().labels + MiLabel("111 BPM", 323, 666, 529, 566)).tip(plot))
-        assertNull(selection().copy(labels = selection().labels.map { it.copy(visible = false, bottom = it.top + 50) }).tip(plot))
+        assertNull(latest.selection(plot).tip)
+        for (bpm in listOf(29, 231)) assertNull(selection(bpm = bpm).selection(plot).tip)
+        assertNull(selection("10:67").selection(plot).tip)
+        assertNull(selection("16:43").selection(plot).tip)
+        assertNull(selection().copy(labels = selection().labels + MiLabel("111 BPM", 323, 666, 529, 566)).selection(plot).tip)
+        assertNull(selection().copy(labels = selection().labels.map { it.copy(visible = false, bottom = it.top + 50) }).selection(plot).tip)
     }
 
     @Test fun navigationOnlyUsesTheHealthTileDateAndCorrectCalendarCell() {
@@ -226,8 +226,8 @@ class MiChartTest {
         val duplicate = pair.labels + MiLabel("133 BPM", 323, 666, 529, 566)
         for (fields in listOf(pair.labels.dropLast(1), chart.labels + pair.labels.last(), duplicate)) {
             val stuck = chart.copy(labels = fields)
-            assertNull(stuck.tip(plot))
-            assertTrue(stuck.hasSelection(plot))
+            assertNull(stuck.selection(plot).tip)
+            assertTrue(stuck.selection(plot).present)
             val phone = Screen(stuck) { selection("10:01") }
             val result = MiChartRun(phone) {}.read(target.copy(minutes = listOf(601)), null, { true }) {
                 error("Labels never cleared")
@@ -247,5 +247,145 @@ class MiChartTest {
             }
         }.read(target.copy(minutes = listOf(601)), null, { true }) { error("Late callback") }
         assertEquals(MiSyncStatus.NO_READINGS, result.status)
+    }
+
+    private suspend fun checkRead(
+        minutes: List<Int>,
+        frames: List<List<MiScreen>>,
+        expected: Map<Int, Int>,
+        interrupted: Boolean = false,
+    ) {
+        val plot = requireNotNull(chart.plot())
+        val byX = minutes.map(plot::x).distinct()
+        assertEquals(byX.size, frames.size)
+        var gesture = -1
+        var index = 0
+        var sequence = emptyList<MiScreen>()
+        lateinit var phone: Screen
+        phone = Screen(chart, chart) { touch ->
+            gesture = phone.gestures.size
+            sequence = frames[byX.indexOf(touch.x)]
+            index = 0
+            sequence.first()
+        }
+        phone.inspect = {
+            if (gesture == phone.gestures.size) {
+                phone.current = sequence[minOf(index++, sequence.lastIndex)]
+            }
+        }
+        val writes = mutableListOf<Map<Int, Int>>()
+        val result = MiChartRun(phone) {}.read(target.copy(minutes = minutes), null, { true }) {
+            writes += it.toMap()
+            it.size
+        }
+        val status = when {
+            interrupted -> MiSyncStatus.INTERRUPTED
+            expected.isEmpty() -> MiSyncStatus.NO_READINGS
+            else -> MiSyncStatus.SAVED
+        }
+        assertEquals(if (expected.isEmpty()) emptyList() else listOf(expected), writes)
+        assertEquals(MiResult(status, expected.size), result)
+    }
+
+    @Test fun aLateReplacementOnlyDisputesTheMinuteThatChanged() = runBlocking {
+        val plot = requireNotNull(chart.plot())
+        val changing = plot.x(601)
+        var elapsed = 0L
+        val phone = Screen(chart, chart) { tap ->
+            elapsed = 0
+            when (tap.x) {
+                plot.x(600) -> selection()
+                changing -> selection("10:01", 137)
+                else -> selection("10:02", 122)
+            }
+        }
+        val writes = mutableListOf<Map<Int, Int>>()
+        val result = MiChartRun(phone) { ms ->
+            elapsed += ms
+            if (elapsed >= 250 && phone.current == selection("10:01", 137)) phone.current = selection("10:01", 122)
+        }.read(target.copy(minutes = listOf(600, 601, 602, 603)), null, { true }) {
+            writes += it.toMap()
+            it.size
+        }
+        assertEquals(listOf(mapOf(600 to 122, 602 to 122)), writes)
+        assertEquals(MiResult(MiSyncStatus.SAVED, 2), result)
+    }
+
+    @Test fun laterTapsCannotReinstateADisputedMinuteOrEraseItsNeighbors() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:01", 122)
+        val clock = chart.copy(labels = chart.labels + b.labels.last())
+        for (conflict in listOf(listOf(b), listOf(b, clock), listOf(b, a), listOf(a, b, a))) {
+            checkRead(
+                listOf(600, 601, 603, 605, 607),
+                listOf(listOf(selection()), listOf(a), conflict, listOf(a), listOf(selection("10:07"))),
+                mapOf(600 to 122, 607 to 122),
+            )
+        }
+    }
+
+    @Test fun aConflictAtTheEndOrBeforeClearingStillCounts() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:01", 122)
+        for (late in listOf(listOf(a, a, b), listOf(a, a, a, b))) {
+            checkRead(listOf(601), listOf(late), emptyMap())
+            checkRead(listOf(601, 603), listOf(late, listOf(selection("10:03"))), mapOf(603 to 122))
+        }
+    }
+
+    @Test fun aSingleClockWithTwoPulsesCannotWinByLabelOrderOrRepetition() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:01", 122)
+        for ((first, second) in listOf(a to b, b to a)) {
+            val both = first.copy(labels = first.labels + second.labels.takeLast(2).first())
+            checkRead(listOf(601, 603), listOf(listOf(both, second, second), listOf(second)), emptyMap())
+            checkRead(listOf(601, 603), listOf(listOf(first), listOf(both)), emptyMap())
+        }
+    }
+
+    @Test fun partialAndAmbiguousClocksDoNotClaimOrDisputeACompletePair() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:02", 122)
+        val pulse = a.copy(labels = a.labels.dropLast(1))
+        val clock = chart.copy(labels = chart.labels + a.labels.last())
+        val twoClocks = b.copy(labels = b.labels + a.labels.last())
+        val twoOfEach = b.copy(labels = b.labels + a.labels.takeLast(2))
+        val duplicate = b.copy(labels = b.labels + b.labels.takeLast(2))
+        for (missing in listOf(pulse, clock, twoClocks, twoOfEach)) {
+            checkRead(listOf(601, 602, 603), listOf(listOf(a), listOf(missing, b, duplicate)), mapOf(601 to 137, 602 to 122))
+        }
+        checkRead(listOf(601), listOf(listOf(pulse, clock, pulse)), emptyMap())
+        checkRead(listOf(601, 602, 603), listOf(listOf(a, b, b), listOf(b)), mapOf(602 to 122))
+    }
+
+    @Test fun disputesExpireOnlyWhenTheScanEndsAndWindowLossStillCancelsTheSave() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:01", 122)
+        checkRead(listOf(601), listOf(listOf(a, b, b)), emptyMap())
+        checkRead(listOf(601, 603), listOf(listOf(a), listOf(a)), mapOf(601 to 137))
+        checkRead(listOf(600, 601, 603), listOf(listOf(selection()), listOf(a, b, b), listOf(other)),
+            emptyMap(), interrupted = true)
+    }
+
+    @Test fun onlyUnanimousPulsesSurviveEveryOrderIncludingTheLastFrame() = runBlocking {
+        for (mask in 0..15) {
+            val frames = List(4) { bit -> selection("10:01", if (mask and (1 shl bit) == 0) 122 else 137) }
+            val expected = when (mask) {
+                0 -> mapOf(601 to 122)
+                15 -> mapOf(601 to 137)
+                else -> emptyMap()
+            }
+            checkRead(listOf(601), listOf(frames), expected)
+        }
+    }
+
+    @Test fun independentDisputesKeepAConfirmedMinuteBetweenThem() = runBlocking {
+        val a = selection("10:01", 137)
+        val b = selection("10:01", 122)
+        val c = selection("10:05", 131)
+        val d = selection("10:05", 145)
+        checkRead(listOf(601, 603, 605, 607),
+            listOf(listOf(a, b, b), listOf(selection("10:03")), listOf(c), listOf(d)),
+            mapOf(603 to 122))
     }
 }

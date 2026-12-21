@@ -14,8 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -72,10 +75,16 @@ internal fun MiHeartChart(workout: MiWorkout, offset: ZoneOffset, selected: Int?
                 contentDescription = "Mi Fitness heart rate, ${minutes.size} readings from $start to $end"
                 stateDescription = "${clockTime(reading.timeMs, offset)}, ${reading.bpm} beats per minute"
                 progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..minutes.lastIndex.toFloat(), minutes.size - 2)
-                setProgress {
-                    val index = it.roundToInt().coerceIn(minutes.indices)
+                setProgress { target ->
+                    if (!target.isFinite()) return@setProgress false
+                    val index = when {
+                        target < current -> minOf(current - 1, target.roundToInt())
+                        target > current -> maxOf(current + 1, target.roundToInt())
+                        else -> current
+                    }.coerceIn(minutes.indices)
+                    if (index == selected) return@setProgress false
                     onSelect(index)
-                    index != selected
+                    true
                 }
             }
             .pointerInput(workout, left, right) {
@@ -99,19 +108,33 @@ internal fun MiHeartChart(workout: MiWorkout, offset: ZoneOffset, selected: Int?
             drawLine(K.Divider, Offset(left, h), Offset(left + width, h), 1.dp.toPx(), pathEffect = dash)
             drawText(label, topLeft = Offset(left - 8.dp.toPx() - label.size.width, h - label.size.height / 2f))
         }
-        drawText(first, topLeft = Offset(left, size.height - first.size.height))
-        drawText(last, topLeft = Offset(left + width - last.size.width, size.height - last.size.height))
-
         val points = samples.map { Offset(left + it.offsetSec * width / duration, y(it.bpm)) }
+        val time = selected?.let { measurer.measure(clockTime(reading.timeMs, offset), tick.copy(color = K.Accent)) }
+        val clockLeft = time?.let { (points[current].x - it.size.width / 2f).coerceIn(0f, (size.width - it.size.width).coerceAtLeast(0f)) }
+        val clockY = size.height - first.size.height
+        if (time != null && clockLeft != null) drawText(time, topLeft = Offset(clockLeft, clockY))
+        if (clockLeft == null || left + first.size.width + right <= clockLeft) drawText(first, topLeft = Offset(left, clockY))
+        val endX = left + width - last.size.width
+        if (time == null || clockLeft == null || clockLeft + time.size.width + right <= endX) {
+            drawText(last, topLeft = Offset(endX, clockY))
+        }
+
         fun joined(i: Int) = i in 1..samples.lastIndex && samples[i].offsetSec - samples[i - 1].offsetSec == 60
+        val path = Path()
         points.forEachIndexed { i, p ->
-            if (joined(i)) drawLine(K.Accent, points[i - 1], p, 2.dp.toPx(), StrokeCap.Round)
+            if (joined(i)) path.lineTo(p.x, p.y) else path.moveTo(p.x, p.y)
+        }
+        drawPath(path, K.Accent, style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round))
+        points.forEachIndexed { i, p ->
             val isolated = !joined(i) && !joined(i + 1)
+            val before = if (i == 0) width else p.x - points[i - 1].x
+            val after = if (i == points.lastIndex) width else points[i + 1].x - p.x
+            val radius = minOf((if (isolated) 4.dp else 2.dp).toPx(), minOf(before, after) / 3)
             if (i == selected || isolated) {
                 val stem = Brush.verticalGradient(listOf(K.Accent.copy(alpha = 0.6f), K.AccentSoft), p.y, bottom + 1f)
-                drawLine(stem, p, Offset(p.x, bottom), 2.dp.toPx(), StrokeCap.Round)
+                drawLine(stem, p, Offset(p.x, bottom), if (i == selected) 2.dp.toPx() else minOf(radius, 2.dp.toPx()), StrokeCap.Round)
             }
-            drawCircle(K.Accent, (if (isolated) 4.dp else 2.dp).toPx(), p)
+            drawCircle(K.Accent, radius, p)
         }
         if (selected != null) {
             drawCircle(K.AccentSoft, 10.dp.toPx(), points[selected])

@@ -446,13 +446,16 @@ class MiFitnessImportTest {
         assertTrue(columns.isNotEmpty())
         assertEquals(2, columns.zipWithNext().count { (a, b) -> b - a > 1 })
         chart.performTouchInput { click(center) }
-        waitText("10:11")
+        chart.assert(hasStateDescription("10:11, 119 beats per minute"))
+        compose.onNodeWithText("Mi Fitness").assertIsDisplayed()
         waitText("119 bpm")
         shot("swim-selected")
         chart.performTouchInput { swipeLeft() }
-        waitText("10:00")
+        chart.assert(hasStateDescription("10:00, 121 beats per minute"))
         chart.performTouchInput { swipeRight() }
-        waitText("10:21")
+        chart.assert(hasStateDescription("10:21, 121 beats per minute"))
+        chart.performTouchInput { click(centerRight) }
+        compose.onNodeWithText("Heart rate").assertIsDisplayed()
         compose.runOnIdle { review = null }
         waitRow(", 3 readings")
         row("Pool swim").performClick()
@@ -462,6 +465,9 @@ class MiFitnessImportTest {
         absent("UTC")
         absent("Daily readings")
         shot("swim-details")
+        chart.performTouchInput { click(center) }
+        compose.onNodeWithText("Mi Fitness").assertIsDisplayed()
+        chart.assert(hasStateDescription("10:11, 119 beats per minute"))
     }
 
     @Test fun chartUsesTheRecordedClockAcrossMidnightAndResetsSelectionWhenReadingsChange() {
@@ -489,7 +495,8 @@ class MiFitnessImportTest {
         val top = chart.fetchSemanticsNode().boundsInRoot.top
         chart.performSemanticsAction(SemanticsActions.SetProgress) { it(20f) }
         chart.assert(hasStateDescription("00:01, 109 beats per minute"))
-        waitText("00:01")
+        compose.onNodeWithText("Mi Fitness").assertIsDisplayed()
+        compose.onNodeWithText("109 bpm").assertIsDisplayed()
         assertEquals(top, chart.fetchSemanticsNode().boundsInRoot.top, 1f)
         shot("dense-selected")
         compose.runOnIdle { workout = workout.copy(minutes = points.take(2)) }
@@ -497,6 +504,40 @@ class MiFitnessImportTest {
         absent("00:01")
         compose.onNodeWithText("Mi Fitness").assertExists()
         shot("dense-updated")
+    }
+
+    @Test fun twoReadingsRespondToSmallAccessibilityStepsInEitherDirection() {
+        val a = day.atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val workout = MiWorkout("swim", a, a + 1_800_000, 0, listOf(MiMinute(a, 118), MiMinute(a + 600_000, 127)))
+        compose.setContent { KhonTheme { MiFitnessDetails(workout, elevated = false) } }
+        val chart = compose.onNodeWithTag("mi-heart-chart")
+        chart.assert(hasStateDescription("10:10, 127 beats per minute"))
+        chart.performSemanticsAction(SemanticsActions.SetProgress) { it(0.95f) }
+        chart.assert(hasStateDescription("10:00, 118 beats per minute"))
+        chart.performSemanticsAction(SemanticsActions.SetProgress) { it(0.05f) }
+        chart.assert(hasStateDescription("10:10, 127 beats per minute"))
+    }
+
+    @Test fun oneMissingMinuteBreaksADenseFlatLine() {
+        val a = day.atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val minutes = (0 until 180).filterNot { it == 90 }.map { MiMinute(a + it * 60_000L, 120) }
+        val workout = MiWorkout("gym", a, a + 180 * 60_000L, 0, minutes)
+        compose.setContent {
+            KhonTheme {
+                Surface(Modifier.padding(16.dp), color = K.Bg, contentColor = K.Text) {
+                    MiFitnessDetails(workout, elevated = false)
+                }
+            }
+        }
+        val chart = compose.onNodeWithTag("mi-heart-chart")
+        shot("dense-gap")
+        val image = compose.nodeImage(compose.activity.window.decorView, chart)
+        val ink = (0 until image.width).filter { x ->
+            (0 until image.height).any { y -> android.graphics.Color.red(image.getPixel(x, y)) > 180 &&
+                android.graphics.Color.blue(image.getPixel(x, y)) < 90 }
+        }
+        assertTrue(ink.size > image.width / 2)
+        assertEquals(1, ink.zipWithNext().count { (first, second) -> second - first > 1 })
     }
 
     @Test fun reviewShowsOnlyTheOriginalSummaryAndDoesNotChartTheSingleMinute() {

@@ -217,11 +217,7 @@ internal fun MiFitnessDetails(workout: MiWorkout, elevated: Boolean) {
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = TABULAR),
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
-            Text(
-                if (minute == null) "Mi Fitness" else clockTime(minute.timeMs, offset),
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR),
-                color = if (minute == null) K.Muted else K.Accent,
-            )
+            Text("Mi Fitness", style = MaterialTheme.typography.bodySmall, color = K.Muted)
         }
         MiSummary(workout)
         workout.minutes.singleOrNull()?.let {

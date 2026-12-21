@@ -655,9 +655,11 @@ record. This check uses existing exercise access while Khon is open.
 Khon skips chart readings if it cannot confirm the offset or if the
 clock changed that day. Health Connect can still supply timed readings.
 
-Review shows daily readings separately. A daily chart can have long gaps.
-Khon keeps earlier readings. It never estimates missing values or uses
-daily readings for workout averages or scores.
+Review and Heart rate data show Mi Fitness readings in a separate graph.
+Tap a point or drag across the graph to see its time and pulse. The graph
+uses the workout's original clock and joins only consecutive minutes.
+A single reading shows its time and pulse on one line. Khon keeps earlier
+readings and never estimates missing values.
 
 Khon stores the matching readings on this phone. It sends no health data
 over the network. Mi Fitness controls its own cloud settings. Khon never
@@ -695,10 +697,10 @@ the list of skipped items before choosing Import.
 Khon checks the preview again inside the write transaction. A changed
 record cancels the import. A repeat adds only missing values. A conflict
 leaves that workout alone. The file cannot add sessions or change manual
-entries. Review and Heart rate data show the source, clock minutes and
-reported summary separately. They leave gaps in the record. The app
-excludes these values from charts, averages, maximums, rounds, load and
-scores. A provider refresh keeps them for the same time range. Remove
+entries. Khon shows the average and maximum only if Mi Fitness supplied
+them. It keeps Mi Fitness values out of the measured curve, trends, workout
+averages, maximums, rounds, load and scores. A provider refresh keeps
+them for the same time range. Remove
 clears all heart rate data for that workout, including the import.
 
 ### Workout clocks
@@ -781,7 +783,9 @@ What the screens show comes from one rule, `hrFacts`, and no screen reads a
 row directly. A row for another range than the session's current one shows
 nothing. The maximum is always the measured one.
 
-- Review shows "avg 128 · max 164 bpm" under the stats line, or only the
+- Swim reviews show time, distance and pace once in the workout details.
+  Review uses the lap count and pool length when the swim has no saved distance.
+- Review shows "avg 128 · max 164 bpm" in the header, or only the
   value that exists, or no line. A screen reader hears "average 128,
   maximum 164 beats per minute". The line follows the session and its row,
   so a read that lands while Review is open shows up.

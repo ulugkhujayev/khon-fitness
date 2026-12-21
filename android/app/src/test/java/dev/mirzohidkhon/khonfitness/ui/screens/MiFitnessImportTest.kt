@@ -15,15 +15,20 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewModelScope
@@ -36,6 +41,7 @@ import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import dev.mirzohidkhon.khonfitness.ui.theme.KhonTheme
 import java.io.File
+import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -62,6 +68,7 @@ class MiFitnessImportTest {
     private lateinit var app: KhonApp
     private lateinit var vm: AppViewModel
     private val fake = FakeHeart()
+    private val sleep = FakeSleepSource()
     private val dao get() = app.db.dao()
     private val uri = Uri.parse("content://example.test/workouts.csv")
     private val action = "Import Mi Fitness file"
@@ -105,6 +112,7 @@ class MiFitnessImportTest {
         app = KhonApp()
         ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }
             .invoke(app, ApplicationProvider.getApplicationContext<Application>())
+        installNights(app, sleep, app.scope, zone)
         vm = AppViewModel(app)
     }
 
@@ -121,7 +129,7 @@ class MiFitnessImportTest {
         shadowOf(compose.activity.contentResolver).registerInputStreamSupplier(uri) { text.byteInputStream() }
     }
 
-    private fun screen() {
+    private fun screen(clock: Clock = Clock.systemDefaultZone()) {
         val fill = app.repo.heartFill(fake, app.scope)
         val access = HeartAccess({ HcStatus.NOT_INSTALLED }, { false })
         compose.setContent {
@@ -130,7 +138,7 @@ class MiFitnessImportTest {
                     Surface(Modifier.fillMaxSize(), color = K.Bg, contentColor = K.Text) {
                         val nav = rememberNavController()
                         val id = review
-                        if (id == null) HeartDataScreen(vm, nav, fill, access)
+                        if (id == null) HeartDataScreen(vm, nav, fill, access, clock)
                         else ReviewScreen(vm, nav, id, fill)
                     }
                 }
@@ -322,9 +330,9 @@ class MiFitnessImportTest {
         confirm()
         shot("heart-list")
         row("Strength").performClick()
-        waitText("10:00 to 10:47")
         waitText("121 bpm")
         waitText("158 bpm")
+        absent("UTC")
         absent("No readings")
         shot("heart-gym")
         compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
@@ -332,7 +340,9 @@ class MiFitnessImportTest {
         row("Pool swim").performClick()
         waitText("113 bpm")
         waitText("10:08")
-        compose.onNodeWithText("Mi Fitness readings").assertExists()
+        compose.onNodeWithText("Mi Fitness").assertExists()
+        absent("Daily readings")
+        absent("UTC")
         compose.onNodeWithText("Mi Fitness file").assertDoesNotExist()
         absent("No usable readings")
         absent("No readings")
@@ -370,16 +380,17 @@ class MiFitnessImportTest {
         }
         compose.runOnIdle { review = swim.id }
         waitText("113 bpm")
-        waitText("provider.test")
+        waitText("avg 135")
         shot("review-manual")
+        absent("provider.test")
         absent("avg 115 · max 162")
         compose.onNodeWithText("Manual average · 115 bpm").assertExists()
-        compose.onNodeWithText("Measured · provider.test", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Measured", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("avg 135 · max 162 bpm", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Manual average 115 beats per minute").assertExists()
-        compose.onNodeWithContentDescription("Measured by provider.test, average 135, maximum 162 beats per minute").assertExists()
+        compose.onNodeWithContentDescription("Measured heart rate, average 135, maximum 162 beats per minute").assertExists()
         compose.onNodeWithContentDescription("average 115, maximum 162 beats per minute").assertDoesNotExist()
-        compose.onNodeWithText("Manual average").assertExists()
+        compose.onNodeWithText("Manual average").assertDoesNotExist()
         io { dao.upsertSessionHr(measured.copy(miFitness = null)) }
         waitText("avg 115 · max 162 bpm")
         waitText("Avg heart rate")
@@ -389,12 +400,112 @@ class MiFitnessImportTest {
         shot("review-ordinary")
     }
 
+    @Config(qualifiers = "w360dp-h800dp")
+    @Test fun swimReviewPlotsSparseMinutesAndShowsTheExactSwimStatsOnce() {
+        sleep.spans = listOf(nightSpan(NIGHT_TODAY, 450, zone))
+        val start = NIGHT_TODAY.atTime(9, 54, 5).atZone(zone)
+        val a = start.toInstant().toEpochMilli()
+        val b = a + 2_240_000
+        val pool = swim.copy(date = NIGHT_TODAY.iso(), startedAt = a, timedFrom = a, finishedAt = b, timedTo = b,
+            timeSec = 2240, distanceM = 750, laps = 30, poolLength = 25)
+        val minutes = listOf(0 to 121, 11 to 119, 21 to 121).map { (minute, bpm) ->
+            MiMinute(NIGHT_TODAY.atTime(10, minute).atZone(zone).toInstant().toEpochMilli(), bpm)
+        }
+        val workout = MiWorkout("swim", a, b, start.offset.totalSeconds / 60, minutes)
+        io {
+            dao.upsert(Modality("swim", "Swim", 0))
+            dao.upsert(Exercise("pool", "Pool swim", Kind.CARDIO, modalityId = "swim"))
+            dao.upsert(pool)
+            dao.upsertSessionHr(SessionHr(pool.id, a, b, HrState.NONE, fetchedAt = b, miFitness = workout))
+        }
+        fake.hold()
+        screen(nightTestClock(zone))
+        waitRow(", 3 readings")
+        compose.runOnIdle { review = pool.id }
+        waitText("4:59 /100 m")
+        waitText("Night before")
+        compose.waitUntil(5_000) { fake.reached.isCompleted }
+        shot("swim-graph")
+        val chart = compose.onNodeWithTag("mi-heart-chart")
+        chart.assertIsDisplayed()
+        compose.onNodeWithText("Mi Fitness").assertExists()
+        absent("Mi Fitness readings")
+        absent("Daily readings")
+        absent("UTC")
+        absent("09:54:05")
+        absent("0.8 km")
+        absent("Type")
+        compose.onNodeWithText("0.75 km").assertExists()
+        compose.onNodeWithText("37 min 20 s").assertExists()
+        compose.onNodeWithText("4:59 /100 m", substring = true).assertExists()
+        compose.onNodeWithTag(HEART_PICTURE_TAG).assertDoesNotExist()
+        val image = compose.nodeImage(compose.activity.window.decorView, chart)
+        val columns = (0 until image.width).filter { x ->
+            (0 until image.height).any { y -> image.getPixel(x, y) == K.Accent.toArgb() }
+        }
+        assertTrue(columns.isNotEmpty())
+        assertEquals(2, columns.zipWithNext().count { (a, b) -> b - a > 1 })
+        chart.performTouchInput { click(center) }
+        waitText("10:11")
+        waitText("119 bpm")
+        shot("swim-selected")
+        chart.performTouchInput { swipeLeft() }
+        waitText("10:00")
+        chart.performTouchInput { swipeRight() }
+        waitText("10:21")
+        compose.runOnIdle { review = null }
+        waitRow(", 3 readings")
+        row("Pool swim").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("mi-heart-chart").fetchSemanticsNodes().isNotEmpty() }
+        chart.assertIsDisplayed()
+        absent("Time range")
+        absent("UTC")
+        absent("Daily readings")
+        shot("swim-details")
+    }
+
+    @Test fun chartUsesTheRecordedClockAcrossMidnightAndResetsSelectionWhenReadingsChange() {
+        val offset = ZoneOffset.ofHoursMinutes(-3, -30)
+        val a = day.atTime(23, 30).toInstant(offset).toEpochMilli()
+        val points = (0 until 60).filterNot { it in 20..30 }.map {
+            MiMinute(a + it * 60_000L, 106 + it % 15 * 3)
+        }
+        var workout by mutableStateOf(MiWorkout("gym", a, a + 3_600_000, -210, points, average = 125, maximum = 163))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
+                KhonTheme {
+                    Surface(Modifier.padding(16.dp), color = K.Bg, contentColor = K.Text) {
+                        MiFitnessDetails(workout, elevated = false)
+                    }
+                }
+            }
+        }
+        val chart = compose.onNodeWithTag("mi-heart-chart")
+        chart.assertContentDescriptionEquals("Mi Fitness heart rate, 49 readings from 23:30 to 00:30")
+        chart.assert(hasStateDescription("00:29, 148 beats per minute"))
+        waitText("125 bpm")
+        waitText("163 bpm")
+        shot("dense")
+        val top = chart.fetchSemanticsNode().boundsInRoot.top
+        chart.performSemanticsAction(SemanticsActions.SetProgress) { it(20f) }
+        chart.assert(hasStateDescription("00:01, 109 beats per minute"))
+        waitText("00:01")
+        assertEquals(top, chart.fetchSemanticsNode().boundsInRoot.top, 1f)
+        shot("dense-selected")
+        compose.runOnIdle { workout = workout.copy(minutes = points.take(2)) }
+        chart.assert(hasStateDescription("23:31, 109 beats per minute"))
+        absent("00:01")
+        compose.onNodeWithText("Mi Fitness").assertExists()
+        shot("dense-updated")
+    }
+
     @Test fun reviewShowsOnlyTheOriginalSummaryAndDoesNotChartTheSingleMinute() {
         confirm()
         compose.runOnIdle { review = "g" }
-        waitText("10:00 to 10:47")
         waitText("121 bpm")
         waitText("158 bpm")
+        absent("UTC")
+        absent("Mi Fitness summary")
         absent("avg 121")
         compose.onNodeWithTag(HEART_PICTURE_TAG).assertDoesNotExist()
         shot("review-gym")
@@ -404,7 +515,10 @@ class MiFitnessImportTest {
         waitText("113 bpm")
         compose.waitUntil(5_000) { fake.reached.isCompleted }
         waitText("10:08")
-        compose.onNodeWithText("Mi Fitness readings").assertExists()
+        compose.onNodeWithText("Mi Fitness").assertExists()
+        compose.onNodeWithTag("mi-heart-chart").assertDoesNotExist()
+        absent("Daily readings")
+        absent("UTC")
         compose.onNodeWithText("Mi Fitness file").assertDoesNotExist()
         absent("Checking heart rate")
         absent("No heart rate readings")
@@ -413,7 +527,7 @@ class MiFitnessImportTest {
         shot("review-swim")
         fake.release()
         waitText("avg 135")
-        waitText("provider.test")
+        absent("provider.test")
         waitText("113 bpm")
         compose.onNodeWithTag(HEART_PICTURE_TAG).assertExists()
         shot("review-refresh")

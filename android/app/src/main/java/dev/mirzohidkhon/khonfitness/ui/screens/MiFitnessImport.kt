@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -127,10 +128,10 @@ internal fun MiFitnessPreview(matches: List<MiMatch>, onDismiss: () -> Unit, onI
                     session?.let {
                         Text(sessionPeriod(it), style = MaterialTheme.typography.bodyMedium, color = K.Muted)
                     }
+                    Text(sourcePeriod(match.workout), style = MaterialTheme.typography.bodyMedium, color = K.Muted)
                     if (match.state == MiMatchState.READY) {
-                        MiFitnessDetails(match.workout, elevated = true)
+                        MiPreviewValues(match.workout)
                     } else {
-                        Text(sourcePeriod(match.workout), style = MaterialTheme.typography.bodyMedium, color = K.Muted)
                         Text("Skipped · ${skipReason(match.state)}", style = MaterialTheme.typography.bodyMedium)
                     }
                     val count = match.omittedMinutes
@@ -179,33 +180,64 @@ private fun sourcePeriod(workout: MiWorkout): String {
     val to = Instant.ofEpochMilli(workout.toMs).atOffset(offset)
     val nextDay = if (to.toLocalDate() != from.toLocalDate()) "${to.toLocalDate()} " else ""
     val zone = if (offset == ZoneOffset.UTC) "UTC" else "UTC$offset"
-    return "${from.toLocalDate()} · ${from.toLocalTime()} to $nextDay${to.toLocalTime()} ($zone)"
+    return "Mi Fitness · ${from.toLocalDate()} · ${from.toLocalTime()} to $nextDay${to.toLocalTime()} ($zone)"
+}
+
+@Composable
+private fun MiPreviewValues(workout: MiWorkout) {
+    val offset = ZoneOffset.ofTotalSeconds(workout.offsetMinutes * 60)
+    if (workout.average != null) {
+        SectionTitle("Workout summary")
+        GroupedList(elevated = true) { MiSummary(workout) }
+    }
+    if (workout.minutes.isNotEmpty()) {
+        if (workout.average != null) SectionTitle("Daily readings", Modifier.padding(top = 8.dp))
+        GroupedList(Modifier.padding(top = 8.dp), elevated = true) {
+            workout.minutes.forEachIndexed { index, minute ->
+                MiValue(clockTime(minute.timeMs, offset), minute.bpm, index > 0)
+            }
+        }
+    }
 }
 
 @Composable
 internal fun MiFitnessDetails(workout: MiWorkout, elevated: Boolean) {
     val offset = ZoneOffset.ofTotalSeconds(workout.offsetMinutes * 60)
-    val summary = workout.average != null || workout.maximum != null
-    val readings = workout.minutes.isNotEmpty()
-    val title = if (summary && !readings) "Mi Fitness summary" else "Mi Fitness readings"
-    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
-    Text(sourcePeriod(workout), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 8.dp))
-    if (summary) {
-        if (readings) SectionTitle("Workout summary")
-        GroupedList(elevated = elevated) {
-            workout.average?.let { MiValue("Average", it, false) }
-            workout.maximum?.let { MiValue("Maximum", it, workout.average != null) }
+    var selected by remember(workout) { mutableStateOf<Int?>(null) }
+    val minute = selected?.let { workout.minutes[it] }
+    GroupedList(Modifier.padding(top = if (elevated) 16.dp else 0.dp), elevated = elevated) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Heart, null, tint = K.Accent, modifier = Modifier.size(18.dp))
+            Text(
+                if (minute == null) "Heart rate" else "${minute.bpm} bpm",
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = TABULAR),
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            Text(
+                if (minute == null) "Mi Fitness" else clockTime(minute.timeMs, offset),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR),
+                color = if (minute == null) K.Muted else K.Accent,
+            )
         }
-    }
-    if (readings) {
-        if (summary) SectionTitle("Daily readings", Modifier.padding(top = 8.dp))
-        GroupedList(elevated = elevated) {
-            workout.minutes.forEachIndexed { index, minute ->
-                MiValue(clockTime(minute.timeMs, offset), minute.bpm, index > 0)
-            }
+        MiSummary(workout)
+        workout.minutes.singleOrNull()?.let {
+            MiValue(clockTime(it.timeMs, offset), it.bpm, workout.average != null)
         }
-        GroupFooter("Daily readings show the minute only. Gaps mean missing readings.")
+        if (workout.minutes.size > 1) {
+            MiHeartChart(workout, offset, selected) { selected = it }
+        }
+        Spacer(Modifier.height(10.dp))
     }
+}
+
+@Composable
+private fun MiSummary(workout: MiWorkout) {
+    workout.average?.let { MiValue("Average", it, false) }
+    workout.maximum?.let { MiValue("Maximum", it, workout.average != null) }
 }
 
 @Composable

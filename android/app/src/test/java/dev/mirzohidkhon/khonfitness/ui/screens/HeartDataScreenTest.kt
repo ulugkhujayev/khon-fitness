@@ -473,6 +473,23 @@ class HeartDataScreenTest {
 
     private val failure = "Health Connect did not answer"
 
+    @Test fun `provider cancellation reports a failed manual read and leaves the sheet ready to retry`() {
+        val push = gym("g", "Push", yesterday)
+        val row = filled(push)
+        io { dao.upsert(push); dao.upsertSessionHr(row) }
+        screen()
+        openSheet("Push")
+        fake.answer = { throw kotlinx.coroutines.CancellationException("provider stopped") }
+        click("Read again")
+        readDone()
+        assertEquals(row, io2 { dao.sessionHr(push.id) })
+        assertTrue(texts(failure).isNotEmpty())
+        fake.answer = { everyMinute(it, 142) }
+        click("Read again")
+        shows("142 bpm")
+        gone(failure)
+    }
+
     @Test fun `C32 a failed band read says Khon could not read its stored band heart rate, a Health Connect failure keeps its line`() {
         val push = gym("g", "Push", yesterday)
         io { dao.upsert(push); dao.upsertSessionHr(filled(push)) }

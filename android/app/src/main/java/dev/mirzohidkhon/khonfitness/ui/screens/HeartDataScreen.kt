@@ -39,6 +39,8 @@ import dev.mirzohidkhon.khonfitness.ui.components.*
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import java.time.Clock
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 class HeartAccess(val status: () -> HcStatus, val granted: suspend () -> Boolean) {
@@ -168,7 +170,12 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
                     reading = true
                     scope.launch {
                         try {
-                            val result = heart.rereadHeartRate(id)
+                            val result = try {
+                                heart.rereadHeartRate(id)
+                            } catch (_: CancellationException) {
+                                ensureActive()
+                                HrReread.FAILED
+                            }
                             if (asked === request) when (result) {
                                 HrReread.FAILED -> failed = true
                                 HrReread.BAND_FAILED -> bandFailed = true

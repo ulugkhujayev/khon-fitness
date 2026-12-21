@@ -130,12 +130,29 @@ fun hrFactRows(s: Session, facts: HrFacts, rounds: List<IntervalLog>, zone: Zone
     return rows
 }
 
+private val BUCKET_TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+data class EarlierReading(val timeMs: Long, val bpm: Int, val source: String) {
+    fun timeIn(zone: ZoneId): String = Instant.ofEpochMilli(timeMs).atZone(zone).format(BUCKET_TIME)
+}
+
+private fun earlierReadings(facts: HrFacts, appLabel: (String) -> String): List<EarlierReading> {
+    val row = (facts as? HrFacts.Filled)?.row ?: facts.incompleteRow ?: return emptyList()
+    return row.earlier.orEmpty().flatMap { recording ->
+        val source = recording.origin?.takeIf { it.isNotBlank() }?.let(appLabel) ?: "Unknown source"
+        parseSamples(recording.samples).orEmpty().map { sample ->
+            EarlierReading(row.fromMs + sample.offsetSec * 1000L, sample.bpm, source)
+        }
+    }.sortedBy { it.timeMs }
+}
+
 data class HrSheet(
     val facts: List<Pair<String, String>>,
     val reread: Boolean,
     val remove: Boolean,
     val useRange: HrRange?,
     val miFitness: MiWorkout?,
+    val earlier: List<EarlierReading>,
     val line: String?,
 )
 
@@ -152,6 +169,7 @@ fun hrSheet(
         remove = row != null && row.state != HrState.OFF,
         useRange = bounds,
         miFitness = imported,
+        earlier = earlierReadings(facts, appLabel),
         line = when {
             bandFailed -> "Khon could not read its stored band heart rate"
             failed -> "Health Connect did not answer"

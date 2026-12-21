@@ -760,6 +760,11 @@ its data is missing or incomplete. This includes older swims after the
 automatic retries stop. The app skips removed data and complete readings.
 For swims and gym sessions, an automatic read keeps the saved points
 when an incomplete result loses samples or conflicts with saved values.
+A complete recording can arrive later. If it changes the source, omits
+points or gives different values, Khon keeps the previous recording under
+Earlier readings in Heart rate data. Only the complete recording supplies
+the average, maximum and interval results. Remove clears both recordings
+and any Mi Fitness readings for the workout.
 
 Reread reads one session now, at any age and from any state. A filled row
 from the band stays when the new read is not filled: after a restored
@@ -995,6 +1000,11 @@ Room version 7 adds a nullable `miFitness` field to `session_hr`. Old
 backups omit this field. Restore checks its sport, time range, summary
 and every minute. If this part is invalid, Khon keeps the other valid
 readings in the row.
+
+Room version 8 adds an optional `earlier` field to `session_hr`. The
+upgrade leaves existing measurements alone. Each earlier recording stores
+its source and its five second readings for the same workout period.
+Restore skips invalid earlier recordings and keeps valid ones.
 
 Replace takes the file's rows. Merge keeps the local unit: a session, set,
 or round that exists on the phone keeps its own range, anchor, run numbers,

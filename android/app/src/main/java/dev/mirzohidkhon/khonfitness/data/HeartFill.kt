@@ -211,14 +211,17 @@ class HeartFill(
         val fresh = hrRow(sessionId, range, readHeart(records, range), clocks.wallMs(), from)
         if (healthFailed && (fresh.state != HrState.FILLED || from?.state == HrState.FILLED)) return@withLock HrReread.FAILED
         if (from?.state == HrState.FILLED && from.origin == BAND_ORIGIN && fresh.state != HrState.FILLED) return@withLock HrReread.DROPPED
-        val row = if (trigger != Trigger.EXPLICIT && fresh.state != HrState.FILLED && from != null &&
-            from.fromMs == range.fromMs && from.toMs == range.toMs && from.sampleCount > 0 &&
+        val row = if (trigger != Trigger.EXPLICIT && from != null &&
+            from.fromMs == range.fromMs && from.toMs == range.toMs && from.samples.isNotEmpty() &&
             (session.itemType == ItemType.PROGRAM || isSwim()) &&
             (from.origin != fresh.origin || fresh.sampleCount < from.sampleCount ||
                 !rowBuckets(fresh).toSet().containsAll(rowBuckets(from)))
         ) {
-            if (from.state == fresh.state) return@withLock HrReread.DROPPED
-            from.copy(state = fresh.state, fetchedAt = fresh.fetchedAt)
+            when {
+                fresh.state == HrState.FILLED -> fresh.keepEarlier(from)
+                from.state == fresh.state -> return@withLock HrReread.DROPPED
+                else -> from.copy(state = fresh.state, fetchedAt = fresh.fetchedAt)
+            }
         } else fresh
         val target = session.takeIf { trigger == Trigger.AUTOMATIC || trigger == Trigger.SWIM_REVIEW }
         val wrote = try {

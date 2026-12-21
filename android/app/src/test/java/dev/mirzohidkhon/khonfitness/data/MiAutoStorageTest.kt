@@ -282,4 +282,81 @@ class MiAutoStorageTest {
         offsets.remember(swim, java.time.ZoneOffset.ofHours(6))
         assertTrue(repo.pendingMiSync().scans.isEmpty())
     }
+
+    @Test fun aCompleteAutomaticReadKeepsEveryEarlierBucketSeparateFromNewStatistics() = runBlocking {
+        for (s in listOf(swim, gym)) {
+            val range = requireNotNull(hrWindow(s, zone))
+            val partial = hrRow(s.id, range, readHeart(sparse(range, 127), range), clock.wall - FOREGROUND_GAP_MS, null)
+            dao.upsertSessionHr(partial)
+            source.answer = { everyMinute(it, 138) }
+            assertEquals(HrReread.FILLED, fill.refreshMissing(s.id) { true })
+            val current = requireNotNull(dao.sessionHr(s.id))
+            assertEquals(138, current.avgHr)
+            assertEquals(138, current.maxHr)
+            assertTrue(rowBuckets(current).all { it.bpm == 138 })
+            assertEquals(listOf(EarlierHr(partial.origin, partial.samples)), current.earlier)
+        }
+    }
+
+    @Test fun completeLateDataCoexistsWithTheChartAndEarlierBucketsAcrossBackupAndRemoval() = runBlocking {
+        val range = requireNotNull(hrWindow(swim, zone))
+        val partial = hrRow(swim.id, range, readHeart(sparse(range, 127), range), clock.wall, null)
+        dao.upsertSessionHr(partial)
+        assertEquals(1, repo.saveMiScan(scan(), mapOf(610 to 114)) { true })
+        val supplement = requireNotNull(dao.sessionHr(swim.id)?.miFitness)
+        clock.pass(FOREGROUND_GAP_MS)
+        source.answer = { everyMinute(it, 138, "watch") }
+        assertEquals(HrReread.FILLED, fill.refreshMissing(swim.id) { true })
+        val promoted = requireNotNull(dao.sessionHr(swim.id))
+        assertEquals(listOf(EarlierHr("mi", partial.samples)), promoted.earlier)
+        assertEquals(supplement, promoted.miFitness)
+        assertEquals("watch", promoted.origin)
+        assertEquals(138, promoted.avgHr)
+        val backup = repo.exportJson()
+        assertTrue(backup.contains(partial.samples))
+        repo.importJson(backup, true)
+        assertEquals(promoted, dao.sessionHr(swim.id))
+        assertEquals(HrReread.FILLED, fill.rereadHeartRate(swim.id))
+        assertEquals(promoted.earlier, dao.sessionHr(swim.id)?.earlier)
+        assertTrue(fill.removeHeartRate(swim.id))
+        assertEquals(HrState.OFF, dao.sessionHr(swim.id)?.state)
+        assertNull(dao.sessionHr(swim.id)?.earlier)
+        assertNull(dao.sessionHr(swim.id)?.miFitness)
+        assertFalse(repo.exportJson().contains(partial.samples))
+    }
+
+    @Test fun aStrictExtensionNeedsNoSecondCopyButBothReviewAndOrdinaryReadsSaveChangedBuckets() = runBlocking {
+        val range = requireNotNull(hrWindow(swim, zone))
+        val partial = hrRow(swim.id, range, readHeart(sparse(range, 127), range), clock.wall - FOREGROUND_GAP_MS, null)
+        dao.upsertSessionHr(partial)
+        source.answer = { everyMinute(it, 127) }
+        fill.pass()
+        assertEquals(HrState.FILLED, dao.sessionHr(swim.id)?.state)
+        assertNull(dao.sessionHr(swim.id)?.earlier)
+        for (review in listOf(false, true)) {
+            dao.upsertSessionHr(partial)
+            source.answer = { everyMinute(it, 130) }
+            if (review) fill.refreshSwim(swim.id) else fill.pass()
+            val updated = requireNotNull(dao.sessionHr(swim.id))
+            assertEquals(130, updated.avgHr)
+            assertEquals(listOf(EarlierHr(partial.origin, partial.samples)), updated.earlier)
+        }
+    }
+
+    @Test fun anInvalidEarlierSampleCannotEraseTheMainRecordingOrChangeItsStats() = runBlocking {
+        val range = requireNotNull(hrWindow(swim, zone))
+        val row = hrRow(swim.id, range, readHeart(everyMinute(range, 130), range), clock.wall, null)
+        val valid = EarlierHr("watch", "0:111,5:120")
+        dao.upsertSessionHr(row.copy(earlier = listOf(valid, valid, EarlierHr("bad", "5:111,5:120"),
+            EarlierHr("bad", "0:9"), EarlierHr("bad", "1:110"), EarlierHr("bad", "3000:110"))))
+        val exported = repo.exportJson()
+        repo.importJson(exported, true)
+        assertEquals(row.copy(earlier = listOf(valid)), dao.sessionHr(swim.id))
+        val malformed = exported.replace("\"samples\": \"0:111,5:120\"", "\"samples\": {}")
+        assertNotEquals(exported, malformed)
+        repo.importJson(malformed, true)
+        assertEquals(row, dao.sessionHr(swim.id))
+        val removed = row.copy(state = HrState.OFF, samples = "", avgHr = null, maxHr = null)
+        assertNull(importedHr(listOf(removed.copy(earlier = listOf(valid))), setOf(swim.id)).single().earlier)
+    }
 }

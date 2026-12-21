@@ -18,10 +18,16 @@ object LenientSessionHrList : KSerializer<List<SessionHr>> {
         val array = json.decodeJsonElement() as? JsonArray ?: return emptyList()
         return array.mapNotNull { value ->
             if (value !is JsonObject) return@mapNotNull null
-            val row = runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), value) }.getOrNull()
-            if (row != null || "miFitness" !in value) row else runCatching {
-                json.json.decodeFromJsonElement(SessionHr.serializer(), JsonObject(value - "miFitness"))
-            }.getOrNull()
+            val primary = JsonObject(value - "miFitness" - "earlier")
+            val row = runCatching { json.json.decodeFromJsonElement(SessionHr.serializer(), primary) }.getOrNull()
+                ?: return@mapNotNull null
+            val supplement = value["miFitness"]?.let {
+                runCatching { json.json.decodeFromJsonElement(MiWorkout.serializer(), it) }.getOrNull()
+            }
+            val earlier = (value["earlier"] as? JsonArray)?.mapNotNull { entry ->
+                runCatching { json.json.decodeFromJsonElement(EarlierHr.serializer(), entry) }.getOrNull()
+            }
+            row.copy(miFitness = supplement, earlier = earlier).checkedEarlier()
         }
     }
 }
@@ -57,4 +63,4 @@ fun mergedRound(local: IntervalLog?, file: IntervalLog): IntervalLog =
 
 /** The file's heart rate rows an import takes: valid ([validFileHr]) rows of [sessionIds]; of two with one id the last. */
 fun importedHr(rows: List<SessionHr>, sessionIds: Set<String>): List<SessionHr> =
-    rows.filter { it.sessionId in sessionIds && validFileHr(it) }.associateBy { it.sessionId }.values.toList()
+    rows.filter { it.sessionId in sessionIds && validFileHr(it) }.associateBy { it.sessionId }.values.map { it.checkedEarlier() }

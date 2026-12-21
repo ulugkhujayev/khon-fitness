@@ -9,15 +9,18 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@TypeConverters(MiWorkoutConverter::class)
+@TypeConverters(MiWorkoutConverter::class, EarlierHrConverter::class)
 @Database(
     entities = [Exercise::class, Modality::class, Program::class, Block::class, BlockExercise::class,
         Session::class, SetLog::class, IntervalLog::class, Bodyweight::class, WeekPlan::class, DayOverride::class,
         Stretch::class, StretchRoutine::class, RoutineStretch::class, StretchSession::class, EatingWindow::class, WindowDay::class,
         SessionHr::class, BandHr::class],
-    version = 7,
+    version = 8,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 6, to = 7)],
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
+    ],
 )
 abstract class KhonDatabase : RoomDatabase() {
     abstract fun dao(): KhonDao

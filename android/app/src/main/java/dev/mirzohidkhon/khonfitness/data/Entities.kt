@@ -180,6 +180,7 @@ data class SessionHr(
     val maxHr: Int? = null,
     val fetchedAt: Long,
     val miFitness: MiWorkout? = null,
+    val earlier: List<EarlierHr>? = null,
 )
 
 /**

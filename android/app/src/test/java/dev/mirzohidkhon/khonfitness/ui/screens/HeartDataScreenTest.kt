@@ -206,6 +206,35 @@ class HeartDataScreenTest {
         compose.onNodeWithText("avg\u00A0128 · max\u00A0164", useUnmergedTree = true).assertExists()
     }
 
+    @Test fun `earlier readings expand separately and disappear when the range changes or the row is removed`() {
+        val push = gym("g", "Push", yesterday)
+        val saved = filled(push).copy(earlier = listOf(EarlierHr(BAND_ORIGIN, "5:177,65:182"), EarlierHr("other.app", "70:173")))
+        io { dao.upsert(push); dao.upsertSessionHr(saved) }
+        screen()
+        openSheet("Push")
+        shows("128 bpm")
+        compose.onNodeWithText("Earlier readings").assertExists()
+        compose.onNodeWithText("3", useUnmergedTree = true).assertExists()
+        assertTrue(texts("177 bpm").isEmpty())
+        click("Earlier readings")
+        for (value in listOf("18:02:05", "177 bpm", "18:03:05", "182 bpm", BAND_SOURCE_LABEL, "18:03:10", "173 bpm", "other.app",
+            "do not affect the workout average", "128 bpm", "164 bpm", "Remove")) shows(value)
+        click("Earlier readings")
+        gone("177 bpm")
+        click("Earlier readings")
+        shows("177 bpm")
+        io { dao.upsert(push.copy(timedTo = push.timedTo!! + 60_000)) }
+        shows("18:02 to 19:15")
+        gone("Earlier readings")
+        gone("177 bpm")
+        io { dao.upsert(push) }
+        shows("Earlier readings")
+        io { dao.upsertSessionHr(saved.copy(state = HrState.OFF)) }
+        shows("Removed")
+        gone("Earlier readings")
+        gone("177 bpm")
+    }
+
     @Test fun `the sheet's facts, one read for two taps, a failed read keeps the facts`() {
         val push = gym("g", "Push", yesterday)
         io { dao.upsert(push); dao.upsertSessionHr(filled(push)) }

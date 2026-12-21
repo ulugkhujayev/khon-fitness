@@ -177,12 +177,20 @@ class CardioDisplayTest {
         assertFalse("Today displays a swim pace per km", shows("/km", substring = true))
     }
 
-    @Test fun reviewGivesSwimPacePer100mInStatLineAndPaceRow() {
+    @Test fun reviewGivesSwimPacePer100mOnce() {
         seed(swim, swum)
         show { ReviewScreen(vm, it, swum.id) }
-        await("1 km · 30 min · 3:00 /100 m")
+        await("3:00 /100 m")
+        assertFalse(shows("1 km · 30 min · 3:00 /100 m"))
         assertTrue("Review has no Pace row", shows("Pace"))
-        assertTrue("Review Pace row is not per 100 m", shows("3:00 /100 m"))
         assertFalse("Review displays a swim pace per km", shows("/km", substring = true))
+    }
+
+    @Test fun reviewKeepsLapDistanceWithoutARoundedSummary() {
+        seed(swim, swum.copy(laps = 25, poolLength = 25, distanceM = null, timeSec = 1500))
+        show { ReviewScreen(vm, it, swum.id) }
+        await("4:00 /100 m")
+        assertTrue(shows("0.625 km"))
+        assertFalse(shows("0.6 km", substring = true))
     }
 }

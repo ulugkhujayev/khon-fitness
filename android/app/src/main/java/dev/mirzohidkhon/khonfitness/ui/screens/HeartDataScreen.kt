@@ -46,6 +46,7 @@ import dev.mirzohidkhon.khonfitness.ui.components.*
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import java.time.Clock
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -179,7 +180,13 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
     Sheet(sessionName(s), onClose) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
-            GroupedList(elevated = true) { sheet.facts.forEachIndexed { i, (k, v) -> FactRow(k, v, divider = i > 0) } }
+            val graph = sheet.miFitness?.takeIf { it.minutes.size > 1 }
+            val chartHasRange = graph != null && range != null &&
+                clockRange(graph.fromMs, graph.toMs, ZoneOffset.ofTotalSeconds(graph.offsetMinutes * 60)) ==
+                clockRange(range.fromMs, range.toMs, zone)
+            if (!chartHasRange || sheet.facts.size > 1) {
+                GroupedList(elevated = true) { sheet.facts.forEachIndexed { i, (k, v) -> FactRow(k, v, divider = i > 0) } }
+            }
             sheet.miFitness?.let { MiFitnessDetails(it, elevated = true) }
             if (sheet.earlier.isNotEmpty()) EarlierReadings(sheet.earlier, zone)
             val bounds = sheet.useRange

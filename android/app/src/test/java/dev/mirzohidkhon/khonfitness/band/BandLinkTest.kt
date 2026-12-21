@@ -30,7 +30,7 @@ class BandLinkTest {
 
         val droppedAt = System.currentTimeMillis()
         first.drop()
-        waitFor("second connect") { connector.calls.get() == 2 }
+        waitFor("second connect") { connector.sockets.size == 2 }
         val gap = connector.times[1] - droppedAt
         assertTrue("reconnect after $gap ms", gap in 300..1_500)
         waitFor("second login") { (connector.sockets[1] as FakeBandSocket).band.loggedIn }

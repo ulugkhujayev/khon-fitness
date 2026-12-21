@@ -145,11 +145,13 @@ object HealthImport {
         if (swimHeart == null) return merged
         val byId = available.associateBy { it.sourceId }
         return merged.map { d ->
-            if (d.modalityId != "swim") d else swimDraft(d, byId, swimHeart)
+            if (d.modalityId != "swim") d else swimDraft(d, swimHeart, byId)
         }
     }
 
-    private suspend fun swimDraft(draft: ImportDraft, byId: Map<String, ImportDraft>, source: HeartSource): ImportDraft {
+    internal suspend fun swimDraft(
+        draft: ImportDraft, source: HeartSource, byId: Map<String, ImportDraft> = emptyMap(),
+    ): ImportDraft {
         val range = HrRange(draft.start.toEpochMilli(), draft.end.toEpochMilli())
         if (range.lengthMs !in CARDIO_RANGE_MS) return draft
         val records = try {
@@ -161,15 +163,18 @@ object HealthImport {
         } catch (_: Exception) {
             return draft
         }
-        val reading = readHeart(records, range)
-        if (reading.sampleCount == 0) return draft
         val members = draft.mergedIds.mapNotNull(byId::get)
         val ranked = if (members.size <= 1) draft else {
+            val health = records.filterNot { it.origin == BAND_ORIGIN }
             val counts = members.associate { d ->
-                d.sourceId to readHeart(records, HrRange(d.start.toEpochMilli(), d.end.toEpochMilli())).sampleCount
+                val start = d.start.toEpochMilli()
+                val end = d.end.toEpochMilli()
+                d.sourceId to health.sumOf { record -> record.samples.count { it.timeMs in start until end } }
             }
             mergeOverlaps(members, counts).single()
         }
+        val reading = readHeart(records, range)
+        if (reading.sampleCount == 0) return ranked
         return ranked.copy(avgHr = reading.avgHr.takeIf { reading.complete }, swimHeart = SwimHeart(range, reading))
     }
 

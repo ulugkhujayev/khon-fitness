@@ -130,6 +130,45 @@ class BandImportTest {
         assertEquals(listOf(range), source.calls)
     }
 
+    @Test fun `overlapping swim details use all source counts while the summary uses one source`() = runBlocking {
+        val swim = Exercise("laps", "Pool", Kind.CARDIO, modalityId = "swim", fields = "poolLength,laps,time")
+        dao.upsert(swim)
+        val pool = band("pool", at(18, 0), at(18, 15), "swim").copy(distanceM = 750, laps = 30, poolLength = 25)
+        val watch = band("watch", at(18, 14), at(18, 40), "swim").copy(distanceM = 500, laps = 10, poolLength = 50)
+        val source = FakeHeart {
+            listOf(
+                HeartRecord("a", List(8) { HeartPoint(at(18, it), 115) }),
+                HeartRecord("b", List(8) { HeartPoint(at(18, it), 119) }),
+                HeartRecord("c", List(10) { HeartPoint(at(18, 16) + it * 150_000L, 145) }),
+            )
+        }
+        for (order in permutations(listOf(pool, watch))) {
+            val draft = HealthImport.offered(order, repo.importLocal(), source).single()
+            assertEquals(listOf(750, 30, 25), listOf(draft.distanceM, draft.laps, draft.poolLength))
+            assertEquals("c", draft.swimHeart?.reading?.origin)
+            assertEquals(145, draft.avgHr)
+        }
+    }
+
+    @Test fun `choosing a swim for an older unclassified workout reads and saves the final interval`() = runBlocking {
+        val swim = Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim")
+        dao.upsert(swim)
+        val source = FakeHeart { everyMinute(it, 132) }
+        val repository = KhonRepository(dao, clocks = clocks, zone = { zone }, importHeart = source)
+        val drafts = listOf(
+            band("early", at(18, 0), at(18, 19), null, "Workout", samples = 1, avg = 100),
+            band("late", at(18, 17), at(18, 37, second = 20), null, "Workout", samples = 2, avg = 112),
+        )
+        clocks.pass(31 * DAY_MS)
+        val draft = HealthImport.offered(drafts, repository.importLocal(), source).single()
+        assertTrue(source.calls.isEmpty())
+        assertEquals(ImportResult.SAVED, repository.importDraft(draft, swim))
+        val saved = imported().single()
+        assertNull(saved.avgHr)
+        assertEquals(132, dao.sessionHr(saved.id)?.avgHr)
+        assertEquals(listOf(HrRange(at(18, 0), at(18, 37, second = 20))), source.calls)
+    }
+
     @Test fun `partial swim readings survive import without a summary and roll back with the session`() = runBlocking {
         val swim = Exercise("lake", "Open water", Kind.CARDIO, modalityId = "swim")
         dao.upsert(swim)

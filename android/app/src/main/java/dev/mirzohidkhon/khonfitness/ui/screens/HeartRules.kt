@@ -87,10 +87,11 @@ fun hrStateText(s: Session, facts: HrFacts): String = when (facts) {
 fun hrStateSpoken(s: Session, facts: HrFacts): String =
     if (facts is HrFacts.Filled) spokenAvgMax(facts.row.avgHr, facts.row.maxHr) ?: "No data" else hrStateText(s, facts)
 
-fun hrDataSessions(sessions: List<Session>, today: LocalDate): List<Session> {
+fun hrDataSessions(sessions: List<Session>, today: LocalDate, hasImport: (Session) -> Boolean = { false }): List<Session> {
     val from = today.minusDays(30).iso()
     val to = today.iso()
-    return sessions.filter { it.finished && it.date in from..to }.sortedWith(compareByDescending<Session> { it.date }.thenByDescending { it.startedAt })
+    return sessions.filter { it.finished && it.date <= to && (it.date >= from || hasImport(it)) }
+        .sortedWith(compareByDescending<Session> { it.date }.thenByDescending { it.startedAt })
 }
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")

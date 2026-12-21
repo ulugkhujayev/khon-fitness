@@ -259,6 +259,52 @@ class MiFitnessImportTest {
         waitRow(", Mi Fitness summary")
     }
 
+    @Test fun olderImportsStayVisibleUntilRemovalAndExcludeStaleOrInvalidRows() {
+        val old = day.minusDays(40)
+        val start = old.atTime(9, 0).atZone(zone)
+        val end = start.plusMinutes(45)
+        val a = start.toInstant().toEpochMilli()
+        val b = end.toInstant().toEpochMilli()
+        val session = gym.copy(id = "old", programName = "Old strength", date = old.iso(),
+            startedAt = a, finishedAt = b, timedFrom = a, timedTo = b)
+        val summary = MiWorkout("gym", a, b, start.offset.totalSeconds / 60, average = 123, maximum = 156)
+        val saved = SessionHr(session.id, a, b, HrState.NONE, fetchedAt = b, miFitness = summary)
+        io {
+            dao.upsert(gym)
+            dao.upsert(session)
+            dao.upsertSessionHr(saved)
+            for (id in listOf("ordinary", "stale", "removed", "invalid", "unfinished")) {
+                dao.upsert(session.copy(id = id, programName = id, finishedAt = b.takeUnless { id == "unfinished" }))
+                val row = saved.copy(sessionId = id)
+                dao.upsertSessionHr(when (id) {
+                    "ordinary" -> row.copy(miFitness = null)
+                    "stale" -> row.copy(toMs = b + 60_000)
+                    "removed" -> row.copy(state = HrState.OFF)
+                    "invalid" -> row.copy(miFitness = summary.copy(maximum = 90))
+                    else -> row
+                })
+            }
+        }
+        screen()
+        waitRow("Strength,")
+        waitRow("Old strength,")
+        assertTrue(row("Strength").fetchSemanticsNode().boundsInRoot.top < row("Old strength").fetchSemanticsNode().boundsInRoot.top)
+        for (name in listOf("ordinary", "stale", "removed", "invalid", "unfinished")) row(name).assertDoesNotExist()
+        shot("older-list")
+        row("Old strength").performClick()
+        waitText("123 bpm")
+        waitText("156 bpm")
+        shot("older-details")
+        tap("Remove")
+        waitText("Remove heart rate?")
+        tap("Remove")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Old strength,", substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(HrState.OFF, io { dao.sessionHr("old") }?.state)
+        row("Strength").assertExists()
+    }
+
     @Test fun settingsShowsSingleReadingAndSummaryThroughProviderRefresh() {
         confirm()
         shot("heart-list")

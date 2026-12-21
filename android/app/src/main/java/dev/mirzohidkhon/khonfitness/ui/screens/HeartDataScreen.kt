@@ -75,8 +75,13 @@ fun HeartDataScreen(
     val intervals by vm.allIntervalLogs.collectAsStateWithLifecycle()
     val today = rememberToday(clock)
     val zone = clock.zone
-    val list = hrDataSessions(sessions, today)
-    val factsOf = factsById(list, rows, zone)
+    val byId = remember(rows) { rows.associateBy { it.sessionId } }
+    val list = remember(sessions, today, byId, zone) {
+        hrDataSessions(sessions, today) { session ->
+            val row = byId[session.id]
+            row?.miFitness != null && miFitnessOf(session, hrFacts(session, row, zone)) != null
+        }
+    }
 
     var status by remember { mutableStateOf(access.status()) }
     var granted by remember { mutableStateOf<Boolean?>(null) }
@@ -115,14 +120,14 @@ fun HeartDataScreen(
             GroupedList {
                 if (list.isEmpty()) EmptyLine("No sessions in the last 30 days")
                 list.forEachIndexed { i, s ->
-                    val facts = factsOf.getValue(s.id)
+                    val facts = hrFacts(s, byId[s.id], zone)
                     HeartRow(sessionName(s), s.date.toDate().format(shortDate), hrStateText(s, facts), hrStateSpoken(s, facts), divider = i > 0) { openSheet(s.id) }
                 }
             }
         }
     }
 
-    val shown = open?.let { id -> sessions.find { it.id == id } }
+    val shown = open?.let { id -> list.find { it.id == id } }
     LaunchedEffect(open, shown == null, sessions) { if (open != null && shown == null) close() }
     if (shown == null) return
     val id = shown.id
@@ -134,7 +139,7 @@ fun HeartDataScreen(
         }
         return
     }
-    key(sheetNo) { HeartSheet(vm, heart, shown, rowOf(rows, id), intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
+    key(sheetNo) { HeartSheet(vm, heart, shown, byId[id], intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
 }
 
 @Composable

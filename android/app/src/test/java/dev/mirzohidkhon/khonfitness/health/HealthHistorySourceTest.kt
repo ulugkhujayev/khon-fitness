@@ -103,4 +103,15 @@ class HealthHistorySourceTest {
             assertEquals(1, requests.size)
         }
     }
+
+    @Test fun aChangedWorkoutStopsTheVeryNextPage() = runBlocking {
+        var removed = false
+        onPage = {
+            removed = true
+            if (requests.size == 1) "next" else null
+        }
+        val result = runCatching { source.records(range) { check(!removed) } }
+        assertEquals(1, requests.size)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+    }
 }

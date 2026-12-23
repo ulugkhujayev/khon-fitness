@@ -41,9 +41,13 @@ internal class HealthHistorySource(
         } ?: HistoryAccess.UNAVAILABLE
     }
 
-    override suspend fun records(range: HrRange): List<HeartRecord> = client.heartRecords(range) {
-        if (access() != HistoryAccess.GRANTED) throw SecurityException("History access unavailable")
-    }
+    override suspend fun records(range: HrRange): List<HeartRecord> = records(range) {}
+
+    override suspend fun records(range: HrRange, beforePage: suspend () -> Unit): List<HeartRecord> =
+        client.heartRecords(range) {
+            if (access() != HistoryAccess.GRANTED) throw SecurityException("History access unavailable")
+            beforePage()
+        }
 
     companion object {
         val permissions = setOf(HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY)

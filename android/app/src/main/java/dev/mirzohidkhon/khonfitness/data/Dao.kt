@@ -443,7 +443,7 @@ interface KhonDao {
 
     @Transaction suspend fun commitRecovery(
         plan: HeartRecoveryPlan, rows: List<SessionHr>, failed: Set<String>, zone: () -> ZoneId, clocks: Clocks,
-        generation: () -> Long,
+        generation: () -> Long, checkAccess: suspend () -> Unit,
     ): HeartRecoveryResult {
         val stale = HeartRecoveryResult(0, 0, plan.workouts.size)
         if (plan.generation != generation() || plan.zone != zone()) return stale
@@ -455,6 +455,7 @@ interface KhonDao {
                 row.sampleCount > 0 && row.samples.isNotEmpty() && validFileHr(row) &&
                 row.miFitness == work.previous?.miFitness && row.earlier == work.previous?.earlier
         }
+        checkAccess()
         if (plan.generation != generation() || plan.zone != zone()) return stale
         val rejected = rows.count { it.sessionId in approved } - accepted.size
         val result = HeartRecoveryResult(
@@ -467,6 +468,7 @@ interface KhonDao {
             }
         }
         upsertSessionHrs(accepted)
+        checkAccess()
         check(plan.generation == generation() && plan.zone == zone())
         return result
     }

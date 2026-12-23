@@ -126,6 +126,23 @@ class HeartFill(
     internal suspend fun recoverOlder(plan: HeartRecoveryPlan, history: OlderHeartSource): HeartRecoveryResult =
         recover(plan.olderOnly(), history)
 
+    private class WorkoutChanged : Exception()
+
+    private suspend fun olderRecords(
+        plan: HeartRecoveryPlan, workout: HeartRecoveryWorkout, history: OlderHeartSource,
+    ): List<HeartRecord> = readLock.withLock {
+        if (history.access() != HistoryAccess.GRANTED) throw SecurityException("History access unavailable")
+        readRecords(workout.sampleRange) { range ->
+            history.records(range) {
+                val current = previewRecovery()
+                if (current.generation != plan.generation || current.zone != plan.zone ||
+                    workout !in current.olderOnly().workouts || generation() != plan.generation || zone() != plan.zone) {
+                    throw WorkoutChanged()
+                }
+            }
+        }
+    }
+
     private suspend fun recover(plan: HeartRecoveryPlan, history: OlderHeartSource?): HeartRecoveryResult {
         val rows = mutableListOf<SessionHr>()
         val failed = mutableSetOf<String>()
@@ -137,13 +154,9 @@ class HeartFill(
             }
             var bandOnly = false
             val records = try {
-                if (history == null) importSource.records(workout.range) else readLock.withLock {
-                    if (history.access() != HistoryAccess.GRANTED) return denied
-                    val current = previewRecovery()
-                    if (current.generation != plan.generation || current.zone != plan.zone ||
-                        workout !in current.olderOnly().workouts) return@withLock null
-                    readRecords(workout.sampleRange, history)
-                } ?: continue
+                if (history == null) importSource.records(workout.range) else olderRecords(plan, workout, history)
+            } catch (_: WorkoutChanged) {
+                continue
             } catch (e: HealthReadFailed) {
                 if (history != null) {
                     failed += workout.session.id
@@ -162,8 +175,16 @@ class HeartFill(
             else if (bandOnly) failed += workout.session.id
         }
         currentCoroutineContext().ensureActive()
-        if (history != null && history.access() != HistoryAccess.GRANTED) return denied
-        return dao.commitRecovery(plan, rows, failed, zone, clocks, generation)
+        return try {
+            dao.commitRecovery(plan, rows, failed, zone, clocks, generation) {
+                if (history != null && history.access() != HistoryAccess.GRANTED) {
+                    throw SecurityException("History access unavailable")
+                }
+            }
+        } catch (e: SecurityException) {
+            if (history == null) throw e
+            denied
+        }
     }
 
     private suspend fun readRecords(range: HrRange, reader: HeartSource = source): List<HeartRecord> {

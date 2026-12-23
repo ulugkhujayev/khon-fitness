@@ -6,6 +6,11 @@ internal enum class HistoryAccess { UNAVAILABLE, REQUESTABLE, GRANTED }
 
 internal interface OlderHeartSource : HeartSource {
     suspend fun access(): HistoryAccess
+
+    suspend fun records(range: HrRange, beforePage: suspend () -> Unit): List<HeartRecord> {
+        beforePage()
+        return records(range)
+    }
 }
 
 @ConsistentCopyVisibility

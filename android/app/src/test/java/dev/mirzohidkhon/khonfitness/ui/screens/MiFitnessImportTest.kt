@@ -102,12 +102,12 @@ class MiFitnessImportTest {
     private val gym = Session("g", day.iso(), from, to, ItemType.PROGRAM, programId = "p", programName = "Strength",
         timedFrom = from, timedTo = to)
     private val header = "sport,start,end,minute,bpm,average,maximum"
-    private fun stamp(minute: Int) = time(10, minute).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-    private val csv = """
+    private fun stamp(hour: Int, minute: Int) = time(hour, minute).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    private fun csv(gymHour: Int = 10) = """
         $header
-        swim,${stamp(0)},${stamp(45)},10:00,99,,
-        swim,${stamp(0)},${stamp(45)},10:08,113,,
-        gym,${stamp(0)},${stamp(47)},,,121,158
+        swim,${stamp(10, 0)},${stamp(10, 45)},10:00,99,,
+        swim,${stamp(10, 0)},${stamp(10, 45)},10:08,113,,
+        gym,${stamp(gymHour, 0)},${stamp(gymHour, 47)},,,121,158
     """.trimIndent()
 
     @Before fun open() {
@@ -186,7 +186,7 @@ class MiFitnessImportTest {
         tap(action)
         waitText("Could not read")
         shot("invalid")
-        file(csv)
+        file(csv())
         tap(action)
         waitText("Nothing to import")
         waitText("No matching session")
@@ -229,26 +229,43 @@ class MiFitnessImportTest {
         shot("mixed-end")
     }
 
-    private fun prepare() {
+    private fun openMixedPreview(gymHour: Int) {
+        val start = time(gymHour, 0, 15).toInstant().toEpochMilli()
+        val finish = time(gymHour, 45).toInstant().toEpochMilli()
         io {
             dao.upsert(Exercise("pool", "Pool swim", Kind.CARDIO, modalityId = "swim"))
             dao.upsert(swim)
-            dao.upsert(gym)
+            dao.upsert(gym.copy(startedAt = start, finishedAt = finish, timedFrom = start, timedTo = finish))
             dao.upsertSessionHr(SessionHr("s", from, to, HrState.NONE, fetchedAt = to))
         }
-        file(csv)
+        file(csv(gymHour))
         screen()
         waitRow(", No readings")
         tap(action)
-        waitText("113 bpm")
+    }
+
+    @Test fun overlappingGymAndSwimSkipBothTheSummaryAndTheMinute() {
+        openMixedPreview(gymHour = 10)
+        waitText("Nothing to import")
+        compose.onAllNodesWithText("Skipped · More than one possible match").assertCountEquals(2)
+        absent("113 bpm")
+        absent("121 bpm")
+        absent("158 bpm")
+        compose.onNodeWithText("Import").assertDoesNotExist()
+        shot("overlapping-workouts")
+        tap("Close")
+        assertNull(io { dao.sessionHr(gym.id) })
+        assertEquals(SessionHr("s", from, to, HrState.NONE, fetchedAt = to), io { dao.sessionHr(swim.id) })
     }
 
     @Test fun previewOnlyWritesOnConfirmationAndRejectsAChangedSession() {
-        prepare()
+        openMixedPreview(gymHour = 11)
+        waitText("113 bpm")
         waitText("1 minute omitted")
-        compose.onAllNodesWithText("10:00:15 to 10:45", substring = true, useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("Khon · $day · 10:00:15 to 10:45").assertExists()
+        compose.onNodeWithText("Khon · $day · 11:00:15 to 11:45").assertExists()
         waitText("10:08")
-        waitText("10:00 to 10:47")
+        waitText("11:00 to 11:47")
         waitText("121 bpm")
         waitText("158 bpm")
         absent("99 bpm")
@@ -269,7 +286,8 @@ class MiFitnessImportTest {
     }
 
     private fun confirm() {
-        prepare()
+        openMixedPreview(gymHour = 11)
+        waitText("113 bpm")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Import"))
         val submit = compose.onNodeWithText("Import").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnIdle { submit(); submit() }
@@ -319,7 +337,7 @@ class MiFitnessImportTest {
     @Test fun gymImportRequiresApprovalForTheSavedTimes() {
         val start = time(10, 0, 15).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
         io { dao.upsert(gym.copy(timedFrom = null, timedTo = null)) }
-        file("$header\ngym,$start,${stamp(45)},10:08,110,,")
+        file("$header\ngym,$start,${stamp(10, 45)},10:08,110,,")
         screen()
         waitRow("Strength,")
         tap(action)
@@ -342,7 +360,7 @@ class MiFitnessImportTest {
         val release = CountDownLatch(1)
         shadowOf(compose.activity.contentResolver).registerInputStreamSupplier(uri) {
             check(release.await(10, TimeUnit.SECONDS))
-            csv.byteInputStream()
+            csv().byteInputStream()
         }
         screen()
         waitRow("Strength,")

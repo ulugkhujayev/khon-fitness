@@ -1,6 +1,7 @@
 package dev.mirzohidkhon.khonfitness.health
 
 import android.content.Context
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -22,16 +23,23 @@ class HealthHeartSource(private val context: Context) : HeartSource {
         check(HealthImport.status(context) == HcStatus.AVAILABLE) { "Health Connect is not available" }
         val client = HealthImport.client(context)
         check(HEART_READ in client.permissionController.getGrantedPermissions()) { "no heart rate permission" }
-        val ask = askRange(range)
-        val filter = TimeRangeFilter.between(Instant.ofEpochMilli(ask.fromMs), Instant.ofEpochMilli(ask.toMs))
-        return readAllPages { token ->
-            val page = client.readRecords(ReadRecordsRequest(HeartRateRecord::class, filter, pageToken = token))
-            HeartPage(touching(page.records.map { it.bounded() }, range), page.pageToken)
-        }
+        return client.heartRecords(range)
     }
 
     companion object {
         val HEART_READ = HealthPermission.getReadPermission(HeartRateRecord::class)
+    }
+}
+
+internal suspend fun HealthConnectClient.heartRecords(
+    range: HrRange, checkAccess: suspend () -> Unit = {},
+): List<HeartRecord> {
+    val ask = askRange(range)
+    val filter = TimeRangeFilter.between(Instant.ofEpochMilli(ask.fromMs), Instant.ofEpochMilli(ask.toMs))
+    return readAllPages { token ->
+        checkAccess()
+        val page = readRecords(ReadRecordsRequest(HeartRateRecord::class, filter, pageToken = token))
+        HeartPage(touching(page.records.map { it.bounded() }, range), page.pageToken)
     }
 }
 

@@ -53,6 +53,166 @@ class HeartHistoryTest {
     private suspend fun preview(text: String = one) =
         repo.previewMiFitness("sport,start,end,minute,bpm,average,maximum\n$text\n".byteInputStream())
 
+    private var access = HistoryAccess.GRANTED
+    private val history = object : OlderHeartSource {
+        override suspend fun access() = access
+        override suspend fun records(range: HrRange) = fake.records(range)
+    }
+
+    @Test fun olderAgeUsesTheRecordedEndAndThePreviewClock() = runBlocking {
+        for (offset in -1L..1L) {
+            clocks.wall = stop + FILL_AGE_MS + offset
+            val approved = heart.previewRecovery()
+            clocks.wall += DAY_MS
+            assertEquals(offset > 0, approved.olderOnly().workouts.any { it.session == gym })
+        }
+        clocks.wall = stop + FILL_AGE_MS
+        val frozen = heart.previewRecovery()
+        clocks.wall += DAY_MS
+        assertEquals(HeartRecoveryResult(1, 0, 0), heart.recoverOlder(frozen, history))
+        assertEquals(listOf(hrWindow(swim, zone)), fake.calls)
+        assertEquals(gym, dao.session(gym.id))
+    }
+
+    @Test fun theOlderCheckSavesOnlyRealReadingsAndRetainsTheOriginalSummary() = runBlocking {
+        val end = requireNotNull(swim.timedTo)
+        val local = swim.copy(sourceId = null, finishedAt = end + MIN)
+        dao.upsert(local)
+        val summary = MiWorkout("swim", local.startedAt, end, 300, average = 101, maximum = 132)
+        val range = requireNotNull(hrWindow(local, zone))
+        val row = hrRow(local.id, range, readHeart(emptyList(), range), clocks.wall, null)
+        dao.upsertSessionHr(row.copy(miFitness = summary))
+        fake.answer = { window ->
+            everyMinute(window) + HeartRecord("mi", listOf(HeartPoint(window.fromMs - 1, 200), HeartPoint(window.toMs, 198)))
+        }
+        val plan = heart.previewRecovery().olderOnly()
+        assertEquals(HeartRecoveryResult(2, 0, 0), heart.recoverOlder(plan, history))
+        assertEquals(listOf(HrRange(start, stop), HrRange(local.startedAt, end)), fake.calls)
+        assertEquals(45, dao.sessionHr(swim.id)?.sampleCount)
+        assertEquals(130, dao.sessionHr(swim.id)?.maxHr)
+        assertEquals(summary, dao.sessionHr(swim.id)?.miFitness)
+        assertEquals(gym.copy(timedFrom = start, timedTo = stop), dao.session(gym.id))
+        assertEquals(local, dao.session(swim.id))
+        assertEquals(HeartRecoveryResult(0, 0, 2), heart.recoverOlder(plan, history))
+        assertEquals(2, fake.calls.size)
+        val saved = dao.sessionHrOnce().associateBy { it.sessionId }
+        repo.importJson(repo.exportJson(), replace = true)
+        assertEquals(saved, dao.sessionHrOnce().associateBy { it.sessionId })
+    }
+
+    @Test fun revocationOrProviderDenialNeverCommitsPartOfAnOlderCheck() = runBlocking {
+        val approved = heart.previewRecovery().olderOnly()
+        for (at in 0..2) {
+            fake.calls.clear()
+            access = if (at == 0) HistoryAccess.REQUESTABLE else HistoryAccess.GRANTED
+            fake.answer = { range ->
+                if (fake.calls.size == at) access = HistoryAccess.UNAVAILABLE
+                everyMinute(range)
+            }
+            assertEquals(HeartRecoveryResult(0, 2, 0), heart.recoverOlder(approved, history))
+            assertEquals(at, fake.calls.size)
+            assertTrue(dao.sessionHrOnce().isEmpty())
+        }
+        access = HistoryAccess.GRANTED
+        fake.answer = {
+            if (it.fromMs == swim.startedAt) throw SecurityException("Access revoked")
+            everyMinute(it)
+        }
+        assertEquals(HeartRecoveryResult(0, 2, 0), heart.recoverOlder(approved, history))
+        assertEquals(gym, dao.session(gym.id))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun aStaleOrOverlappingWorkoutIsSkippedBeforeTheProviderRead() = runBlocking {
+        val original = heart.previewRecovery()
+        val delayed = stoppedTimer().copy(timedTo = Long.MAX_VALUE)
+        dao.upsert(delayed)
+        assertEquals(HeartRecoveryResult(1, 0, 1), heart.recoverOlder(original, history))
+        assertEquals(listOf(hrWindow(swim, zone)), fake.calls)
+        assertEquals(gym, dao.session(gym.id))
+        dao.deleteSession(delayed.id)
+        fake.calls.clear()
+        val prior = heart.previewRecovery()
+        assertTrue(repo.importMiFitness(preview()))
+        val recorded = dao.sessionHr(gym.id)
+        assertEquals(HeartRecoveryResult(0, 0, 1), heart.recoverOlder(prior, history))
+        assertEquals(recorded, dao.sessionHr(gym.id))
+        assertTrue(fake.calls.isEmpty())
+    }
+
+    @Test fun changedAccessAfterTheReadLockWaitCannotStartHistory() = runBlocking {
+        fake.hold()
+        val approved = heart.previewRecovery()
+        val occupied = async { heart.importSource.records(HrRange(1, 2)) }
+        withTimeout(5000) { fake.reached.await() }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { heart.recoverOlder(approved, history) }
+        access = HistoryAccess.REQUESTABLE
+        fake.release()
+        occupied.await()
+        assertEquals(HeartRecoveryResult(0, 2, 0), pending.await())
+        assertEquals(listOf(HrRange(1, 2)), fake.calls)
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun aChangedPreviewCannotAuthorizeAnotherHeartRateRead() = runBlocking {
+        val plan = heart.previewRecovery()
+        zone = ZoneId.of("UTC")
+        assertEquals(HeartRecoveryResult(0, 0, 2), heart.recoverOlder(plan, history))
+        zone = TEST_ZONE
+        repo.importJson(repo.exportJson(), replace = true)
+        assertEquals(HeartRecoveryResult(0, 0, 2), heart.recoverOlder(plan, history))
+        val fresh = heart.previewRecovery()
+        dao.upsert(gym.copy(finishedAt = stop - MIN))
+        dao.upsert(pool.copy(modalityId = "bike"))
+        assertEquals(HeartRecoveryResult(0, 0, 2), heart.recoverOlder(fresh, history))
+        assertTrue(fake.calls.isEmpty())
+    }
+
+    @Test fun lateChangesAndCancellationProtectBothTheRecordingAndTheGymTimes() = runBlocking {
+        val approved = heart.previewRecovery()
+        fake.hold()
+        val pending = async { heart.recoverOlder(approved, history) }
+        withTimeout(5000) { fake.reached.await() }
+        dao.upsert(stoppedTimer())
+        assertTrue(heart.removeHeartRate(swim.id))
+        fake.release()
+        assertEquals(HeartRecoveryResult(0, 0, 2), pending.await())
+        assertEquals(1, fake.calls.size)
+        assertEquals(HrState.OFF, dao.sessionHr(swim.id)?.state)
+        dao.deleteSession(stoppedTimer().id)
+        fake.hold()
+        val cancel = launch { heart.recoverOlder(heart.previewRecovery(), history) }
+        withTimeout(5000) { fake.reached.await() }
+        cancel.cancelAndJoin()
+        assertEquals(gym, dao.session(gym.id))
+        assertNull(dao.sessionHr(gym.id))
+    }
+
+    @Test fun anOlderReadNeverFallsBackToBandOrConfirmsEmptyTimes() = runBlocking {
+        val plan = heart.previewRecovery()
+        dao.recordBandHr(gym.id, start + MIN, 130)
+        fake.answer = {
+            if (it.fromMs == start) throw HealthReadFailed(
+                listOf(HeartRecord(BAND_ORIGIN, listOf(HeartPoint(start + MIN, 130)))), IllegalStateException()
+            )
+            emptyList()
+        }
+        assertEquals(HeartRecoveryResult(0, 1, 0), heart.recoverOlder(plan, history))
+        assertEquals(gym, dao.session(gym.id))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun olderChoiceOmitsImportedMinutesAndKeepsAverages() = runBlocking {
+        assertTrue(repo.importMiFitness(preview()))
+        val existing = dao.sessionHr(gym.id)
+        val all = heart.previewRecovery()
+        assertEquals(2, all.workouts.size)
+        val older = all.olderOnly()
+        assertEquals(listOf(swim), older.workouts.map { it.session })
+        assertEquals(existing, dao.sessionHr(gym.id))
+        assertEquals(99, dao.session(swim.id)?.avgHr)
+    }
+
     @Test fun earlierGymImportUsesOnlyTheApprovedKhonTimes() = runBlocking {
         val plan = preview()
         assertEquals(MiMatchState.READY, plan.items.single().state)

@@ -121,9 +121,15 @@ class HeartFill(
 
     suspend fun previewRecovery(): HeartRecoveryPlan = dao.previewRecovery(zone(), clocks.wallMs(), generation())
 
-    suspend fun recoverHistory(plan: HeartRecoveryPlan): HeartRecoveryResult {
+    suspend fun recoverHistory(plan: HeartRecoveryPlan): HeartRecoveryResult = recover(plan, null)
+
+    internal suspend fun recoverOlder(plan: HeartRecoveryPlan, history: OlderHeartSource): HeartRecoveryResult =
+        recover(plan.olderOnly(), history)
+
+    private suspend fun recover(plan: HeartRecoveryPlan, history: OlderHeartSource?): HeartRecoveryResult {
         val rows = mutableListOf<SessionHr>()
         val failed = mutableSetOf<String>()
+        val denied = HeartRecoveryResult(0, plan.workouts.size, 0)
         for (workout in plan.workouts) {
             currentCoroutineContext().ensureActive()
             if (plan.generation != generation() || plan.zone != zone()) {
@@ -131,12 +137,23 @@ class HeartFill(
             }
             var bandOnly = false
             val records = try {
-                importSource.records(workout.range)
+                if (history == null) importSource.records(workout.range) else readLock.withLock {
+                    if (history.access() != HistoryAccess.GRANTED) return denied
+                    val current = previewRecovery()
+                    if (current.generation != plan.generation || current.zone != plan.zone ||
+                        workout !in current.olderOnly().workouts) return@withLock null
+                    readRecords(workout.sampleRange, history)
+                } ?: continue
             } catch (e: HealthReadFailed) {
+                if (history != null) {
+                    failed += workout.session.id
+                    continue
+                }
                 bandOnly = true
                 e.band
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
+                if (history != null && e is SecurityException) return denied
                 failed += workout.session.id
                 continue
             }
@@ -145,12 +162,13 @@ class HeartFill(
             else if (bandOnly) failed += workout.session.id
         }
         currentCoroutineContext().ensureActive()
+        if (history != null && history.access() != HistoryAccess.GRANTED) return denied
         return dao.commitRecovery(plan, rows, failed, zone, clocks, generation)
     }
 
-    private suspend fun readRecords(range: HrRange): List<HeartRecord> {
+    private suspend fun readRecords(range: HrRange, reader: HeartSource = source): List<HeartRecord> {
         val result = withTimeoutOrNull(readTimeoutMs) {
-            val read = runCatching { source.records(range) }
+            val read = runCatching { reader.records(range) }
             currentCoroutineContext().ensureActive()
             read
         } ?: error("Heart rate read timed out")

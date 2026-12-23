@@ -2,18 +2,35 @@ package dev.mirzohidkhon.khonfitness.data
 
 import java.time.ZoneId
 
+internal enum class HistoryAccess { UNAVAILABLE, REQUESTABLE, GRANTED }
+
+internal interface OlderHeartSource : HeartSource {
+    suspend fun access(): HistoryAccess
+}
+
 @ConsistentCopyVisibility
 data class HeartRecoveryWorkout internal constructor(
     val session: Session,
     val range: HrRange,
     internal val previous: SessionHr?,
-)
+) {
+    internal val sampleRange: HrRange
+        get() = HrRange(range.fromMs, minOf(session.timedTo ?: range.toMs, range.toMs))
+}
 
 class HeartRecoveryPlan internal constructor(
     val workouts: List<HeartRecoveryWorkout>,
     val zone: ZoneId,
     internal val generation: Long,
-)
+    private val previewMs: Long,
+) {
+    internal fun olderOnly(): HeartRecoveryPlan {
+        val older = workouts.filter {
+            spanMs(it.sampleRange.toMs, previewMs) > FILL_AGE_MS && it.previous?.miFitness?.minutes.isNullOrEmpty()
+        }
+        return HeartRecoveryPlan(older, zone, generation, previewMs)
+    }
+}
 
 data class HeartRecoveryResult(val saved: Int, val failed: Int, val changed: Int)
 
@@ -63,7 +80,7 @@ internal fun recoveryPlan(
                 row.avgHr != null || row.maxHr != null || !row.earlier.isNullOrEmpty())) return@mapNotNull null
         HeartRecoveryWorkout(session, range, row)
     }.sortedByDescending { it.range.fromMs }
-    return HeartRecoveryPlan(entries, zone, generation)
+    return HeartRecoveryPlan(entries, zone, generation, now)
 }
 
 internal suspend fun KhonDao.historyReading(
@@ -71,7 +88,7 @@ internal suspend fun KhonDao.historyReading(
 ): SessionHr? {
     val session = workout.session
     val range = workout.range
-    val until = minOf(session.timedTo ?: range.toMs, range.toMs)
+    val until = workout.sampleRange.toMs
     val ownBand = if (records.any { it.origin == BAND_ORIGIN }) {
         bandHrIn(range.fromMs, until).filter { it.sessionId == session.id }.map { HeartPoint(it.timeMs, it.bpm) }.toSet()
     } else emptySet()

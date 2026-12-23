@@ -645,6 +645,18 @@ readings, Khon saves them and any newly confirmed gym times together.
 If a workout changes during the check, Khon skips that workout. No
 readings means no change to its times.
 
+On supported phones, choose Older workouts to check Health Connect
+for workouts that ended more than 30 days ago. This list skips workouts
+with saved Mi Fitness minutes. It includes workouts with only an average.
+Khon asks Android for history access only when you choose Allow older
+readings. Android applies this permission to all health data types you
+already share with Khon. It stays on until you revoke it.
+
+Review the times and confirm the check after you grant access. This
+check reads only heart rate. Khon skips workouts that changed since
+the preview. If access ends during the check, Khon discards the results.
+You can still run the usual check without granting history access.
+
 The check and file import skip both workouts if their times overlap.
 Khon checks the full timer span, even when a timer ran for more than a day
 or stopped before you saved the workout. One workout can start when

@@ -42,9 +42,9 @@ class PictureRulesTest {
         assertTrue(p.spoken, p.spoken.contains("highest 120 beats per minute"))
     }
 
-    @Test fun `no curve and no chart without a filled fact of the current range`() {
+    @Test fun `no curve and no chart without readings in the current range`() {
         val buckets = every5(0, 600)
-        val waiting = hrFacts(gym, row(buckets, state = HrState.WAITING), zone)
+        val waiting = hrFacts(gym, row(emptyList(), state = HrState.WAITING), zone)
         val none = hrFacts(gym, row(emptyList(), state = HrState.NONE), zone)
         val removed = hrFacts(gym, row(buckets, state = HrState.OFF), zone)
         val stale = hrFacts(gym, row(buckets, r = HrRange(range.fromMs, range.toMs - MIN)), zone)
@@ -61,7 +61,29 @@ class PictureRulesTest {
         assertNull(workoutPicture(unfinished, hrFacts(unfinished, row(buckets, r = range), zone), emptyList(), emptyList(), zone))
     }
 
-    @Test fun `only swim charts use partial readings and only inside the range`() {
+    @Test fun gymPartialReadingsDrawOnlyValidSamplesAndNeverSupplySetPeaks() {
+        val logs = listOf(set("a", 0, from + MIN), set("b", 1, from + 2 * MIN))
+        val points = listOf(HrSample(0, 113), HrSample(30, 125), HrSample(105, 130))
+        val invalid = listOf(HrSample(-5, 120), HrSample(60, 231), HrSample(75, 29), HrSample(4200, 178))
+        for (state in listOf(HrState.NONE, HrState.WAITING)) {
+            val partial = row(points + invalid, state = state).copy(avgHr = null, maxHr = null)
+            val facts = hrFacts(gym, partial, zone)
+            val picture = workoutPicture(gym, facts, logs, emptyList(), zone)!!
+            assertEquals(listOf(points.take(2), points.takeLast(1)), picture.curve)
+            assertEquals("113 to 130", picture.partialBpm)
+            assertEquals(2, picture.rows.size)
+            assertTrue(picture.rows.all { it.maxBpm == null && "highest" !in it.spoken })
+            assertTrue(pictureBuckets(facts).isEmpty())
+            assertNull(hrLine(gym, facts))
+            assertNull(measuredMaxHr(listOf(gym), listOf(partial), gym.finishedAt!!, zone))
+            val bad = hrFacts(gym, partial.copy(samples = formatSamples(invalid)), zone)
+            val empty = workoutPicture(gym, bad, logs, emptyList(), zone)!!
+            assertFalse(empty.hasChart)
+            assertNull(empty.partialBpm)
+        }
+    }
+
+    @Test fun `only swims among cardio sessions show partial readings inside the range`() {
         val session = cardioFixture(day, zone).session
         val samples = listOf(
             HrSample(-5, 120), HrSample(0, 120), HrSample(60, 143), HrSample(125, 130),

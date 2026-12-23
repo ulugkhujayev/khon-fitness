@@ -67,9 +67,10 @@ private fun ReviewSession(vm: AppViewModel, nav: NavHostController, sessionId: S
     val swim = s.itemType == ItemType.CARDIO && isSwim(exercise)
     val picture = remember(s, facts, logs, intervals, zone, swim) { workoutPicture(s, facts, logs, intervals, zone, swim) }
     val imported = miFitnessOf(s, facts)
-    val status = if (swim && hrState.second && picture != null) {
+    val swimStatus = if (swim && hrState.second && picture != null) {
         swimHeartStatus(s.id, picture, facts, heart, imported != null)
     } else null
+    val status = picture?.partialBpm?.let { "Partial heart rate · $it bpm" } ?: swimStatus
     Column(Modifier.fillMaxSize()) {
         EditorTopBar(back, s.programName ?: s.exerciseName ?: "Session", scrollPx = { scroll.value }, onBack = { leave { leave.pop() } })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
@@ -148,7 +149,6 @@ private fun swimHeartStatus(
         response = facts to withContext(Dispatchers.IO) { heart.refreshSwim(id) }
     }
     if (facts is HrFacts.Filled || facts == HrFacts.Removed) return null
-    picture.partialBpm?.let { return "Partial heart rate · $it bpm" }
     if (hasImport) return null
     val (before, result) = response ?: return "Checking heart rate…"
     return when (result.takeIf { facts == before }) {

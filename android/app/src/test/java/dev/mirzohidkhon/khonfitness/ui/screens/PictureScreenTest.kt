@@ -423,6 +423,35 @@ class PictureScreenTest {
         assertTrue(rows.none { it.config.contains(SemanticsActions.OnClick) })
     }
 
+    @Config(qualifiers = "w360dp-h800dp")
+    @Test fun gymReviewShowsPartialReadingsSeparatelyFromImportsAndDoesNotStartARead() {
+        val f = gymFixture(day.minusYears(1), zone)
+        val partial = f.row!!.copy(state = HrState.NONE, samples = "30:123,60:137,1680:132",
+            sampleCount = 3, rawCount = 3, avgHr = null, maxHr = null)
+        seed(f.copy(row = partial))
+        review(f.session.id)
+        waitFor("Sets in order")
+        waitFor("Partial heart rate · 123 to 137 bpm")
+        assertTrue(chartShown())
+        assertFalse(shows("avg ") || shows("max ") || shows("Checking heart rate"))
+        assertTrue(compose.onAllNodes(hasContentDescription("highest", substring = true)).fetchSemanticsNodes().isEmpty())
+        compose.runOnIdle { miShot(compose.activity, "recovery-gym") }
+        val offset = java.time.Instant.ofEpochMilli(partial.fromMs).atZone(zone).offset.totalSeconds / 60
+        val imported = MiWorkout("gym", partial.fromMs, partial.toMs, offset, average = 148, maximum = 167)
+        io { dao.upsertSessionHr(partial.copy(miFitness = imported)) }
+        waitFor("148 bpm")
+        assertTrue(shows("167 bpm"))
+        assertTrue(chartShown())
+        assertTrue(compose.onAllNodes(hasContentDescription("Measured heart rate, Partial heart rate · 123 to 137 beats per minute"))
+            .fetchSemanticsNodes().isNotEmpty())
+        compose.runOnIdle { miShot(compose.activity, "recovery-gym-import") }
+        io { dao.upsertSessionHr(partial.copy(samples = "", sampleCount = 0, rawCount = 0, miFitness = imported)) }
+        compose.waitUntil(5_000) { !chartShown() }
+        assertTrue(shows("148 bpm"))
+        assertTrue(compose.onAllNodesWithText("Partial heart rate", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(source.calls.isEmpty())
+    }
+
     @Test fun `a gym session with stamps and no heart rate shows the group only`() {
         seed(gymFixture(day, zone, heart = false, id = "plain"))
         review("plain")

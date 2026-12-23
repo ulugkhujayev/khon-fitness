@@ -438,20 +438,37 @@ interface KhonDao {
         "WHERE s.itemType = 'cardio' AND e.kind = 'cardio' AND e.modalityId = 'swim'")
     fun swimSessionIds(): Flow<List<String>>
 
+    @Transaction suspend fun previewRecovery(zone: ZoneId, now: Long, generation: Long): HeartRecoveryPlan =
+        recoveryPlan(sessionsOnce(), sessionHrOnce(), swimExerciseIds().toSet(), zone, now, generation)
+
+    @Transaction suspend fun commitRecovery(
+        plan: HeartRecoveryPlan, rows: List<SessionHr>, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
+    ): Int {
+        if (plan.generation != generation() || plan.zone != zone()) return 0
+        val approved = plan.workouts.associateBy { it.session.id }
+        val current = previewRecovery(zone(), clocks.wallMs(), generation()).workouts.associateBy { it.session.id }
+        val accepted = rows.filter { row ->
+            val work = approved[row.sessionId] ?: return@filter false
+            current[row.sessionId] == work && work.range == HrRange(row.fromMs, row.toMs) &&
+                row.sampleCount > 0 && row.samples.isNotEmpty() && validFileHr(row) &&
+                row.miFitness == work.previous?.miFitness && row.earlier == work.previous?.earlier
+        }
+        if (accepted.isEmpty() || plan.generation != generation() || plan.zone != zone()) return 0
+        for (row in accepted) {
+            if (approved.getValue(row.sessionId).session.timedFrom == null) {
+                check(setSessionRangeIfNone(row.sessionId, row.fromMs, row.toMs) == 1)
+            }
+        }
+        upsertSessionHrs(accepted)
+        check(plan.generation == generation() && plan.zone == zone())
+        return accepted.size
+    }
+
     @Query("SELECT * FROM session_hr WHERE miFitness IS NOT NULL AND state != 'off'")
     suspend fun miFitnessRows(): List<SessionHr>
 
-    @Transaction suspend fun previewMiFitness(input: List<MiWorkout>, zone: ZoneId, now: Long, generation: Long): MiPreview {
-        val sessions = sessionsOnce().filter { session ->
-            val start = session.timedFrom ?: return@filter false
-            input.any { spanMs(it.fromMs, start) in -60_000L..60_000L }
-        }
-        val rows = miFitnessRows().associateByTo(mutableMapOf()) { it.sessionId }
-        for (session in sessions) if (session.id !in rows) {
-            sessionHr(session.id)?.let { rows[session.id] = it }
-        }
-        return planMiFitness(input, sessions, swimExerciseIds().toSet(), rows.values.toList(), zone, now, generation)
-    }
+    @Transaction suspend fun previewMiFitness(input: List<MiWorkout>, zone: ZoneId, now: Long, generation: Long): MiPreview =
+        planMiFitness(input, sessionsOnce(), swimExerciseIds().toSet(), sessionHrOnce(), zone, now, generation)
 
     @Transaction suspend fun importMiFitness(
         preview: MiPreview, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
@@ -464,7 +481,7 @@ interface KhonDao {
         if (ready.isEmpty()) return false
         val rows = ready.map { item ->
             val session = requireNotNull(item.session)
-            val range = requireNotNull(hrWindow(session, current.zone))
+            val range = requireNotNull(recoveryRange(session, current.zone, now))
             val previous = current.previous[session.id]
             val row = previous ?: SessionHr(
                 session.id, range.fromMs, range.toMs,
@@ -474,7 +491,15 @@ interface KhonDao {
             row.copy(miFitness = item.workout)
         }
         if (zone() != preview.zone || generation() != preview.generation) return false
+        for (item in ready) {
+            val session = requireNotNull(item.session)
+            if (session.timedFrom == null) {
+                check(item.workout.minutes.isNotEmpty())
+                check(setSessionRangeIfNone(session.id, session.startedAt, requireNotNull(session.finishedAt)) == 1)
+            }
+        }
         upsertSessionHrs(rows)
+        check(zone() == preview.zone && generation() == preview.generation)
         return true
     }
 

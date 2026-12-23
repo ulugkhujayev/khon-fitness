@@ -26,7 +26,7 @@ enum class HrReread { FILLED, WAITING, NONE, FAILED, BAND_FAILED, NO_RANGE, DROP
 const val FOREGROUND_GAP_MS = 10 * 60_000L
 
 /**
- * The heart rate reader of the app: it writes only `session_hr`. One runner: a request while a pass runs makes it run
+ * The automatic reader only writes `session_hr`. One runner: a request while a pass runs makes it run
  * once more after it ends, and no caller waits for it. One provider read at a time, for the runner and the explicit
  * calls alike. [generation] is the repository's ([KhonRepository.generation]).
  */
@@ -118,6 +118,32 @@ class HeartFill(
     }
 
     suspend fun refreshSwim(sessionId: String): HrReread = read(sessionId, Trigger.SWIM_REVIEW)
+
+    suspend fun previewRecovery(): HeartRecoveryPlan = dao.previewRecovery(zone(), clocks.wallMs(), generation())
+
+    suspend fun recoverHistory(plan: HeartRecoveryPlan): HeartRecoveryResult {
+        val rows = mutableListOf<SessionHr>()
+        var failed = 0
+        for (workout in plan.workouts) {
+            currentCoroutineContext().ensureActive()
+            if (plan.generation != generation() || plan.zone != zone()) {
+                return HeartRecoveryResult(0, failed, plan.workouts.size - failed)
+            }
+            val records = try {
+                importSource.records(workout.range)
+            } catch (e: HealthReadFailed) {
+                e.band
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                failed++
+                continue
+            }
+            dao.historyReading(workout, records, clocks.wallMs())?.let(rows::add)
+        }
+        currentCoroutineContext().ensureActive()
+        val saved = if (rows.isEmpty()) 0 else dao.commitRecovery(plan, rows, zone, clocks, generation)
+        return HeartRecoveryResult(saved, failed, rows.size - saved)
+    }
 
     private suspend fun readRecords(range: HrRange): List<HeartRecord> {
         val result = withTimeoutOrNull(readTimeoutMs) {

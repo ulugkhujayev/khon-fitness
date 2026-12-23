@@ -1,0 +1,276 @@
+package dev.mirzohidkhon.khonfitness.data
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class HeartHistoryTest {
+    private val day = LocalDate.of(2025, 4, 18)
+    private val start = at(10, 0, day) + 750
+    private val stop = at(11, 0, day) + 275
+    private val gym = Session("g", day.iso(), start, stop, ItemType.PROGRAM, programName = "Pull")
+    private val pool = Exercise("p", "Pool", Kind.CARDIO, modalityId = "swim")
+    private val swim = Session("s", day.iso(), at(8, 0, day), at(8, 45, day), ItemType.CARDIO, exerciseId = pool.id,
+        timedFrom = at(8, 0, day), timedTo = at(8, 45, day), sourceId = "source", avgHr = 99)
+    private val csv = "gym,${day}T10:00:00+05:00,${day}T11:00:00+05:00,"
+    private val one = "${csv}10:03,128,,"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val clocks = FakeClocks(stop + 95 * DAY_MS)
+    private var zone = TEST_ZONE
+    private val fake = FakeHeart { everyMinute(it) }
+    private lateinit var db: KhonDatabase
+    private lateinit var dao: KhonDao
+    private lateinit var repo: KhonRepository
+    private lateinit var heart: HeartFill
+
+    @Before fun setup() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KhonDatabase::class.java).build()
+        dao = db.dao()
+        repo = KhonRepository(dao, clocks = clocks, zone = { zone })
+        heart = repo.heartFill(fake, scope)
+        dao.upsert(pool)
+        dao.upsertSessions(listOf(gym, swim))
+    }
+
+    @After fun close() {
+        fake.release()
+        scope.cancel()
+        db.close()
+    }
+
+    private suspend fun preview(text: String = one) =
+        repo.previewMiFitness("sport,start,end,minute,bpm,average,maximum\n$text\n".byteInputStream())
+
+    @Test fun earlierGymImportUsesOnlyTheApprovedKhonTimes() = runBlocking {
+        val plan = preview()
+        assertEquals(MiMatchState.READY, plan.items.single().state)
+        assertEquals(gym, plan.items.single().session)
+        assertEquals(gym, dao.session(gym.id))
+        assertNull(dao.sessionHr(gym.id))
+        assertTrue(repo.importMiFitness(plan))
+        val withRange = gym.copy(timedFrom = start, timedTo = stop)
+        assertEquals(withRange, dao.session(gym.id))
+        val row = requireNotNull(dao.sessionHr(gym.id))
+        assertEquals(listOf(MiMinute(at(10, 3, day), 128)), miFitnessOf(withRange, hrFacts(withRange, row, zone))?.minutes)
+        assertEquals(HrState.NONE, row.state)
+        assertFalse(repo.importMiFitness(plan))
+        assertEquals(MiMatchState.ALREADY_SAVED, preview().items.single().state)
+        assertEquals(row, dao.sessionHr(gym.id))
+    }
+
+    @Test fun anImportNeverInventsOrConfirmsAnUncertainPeriod() = runBlocking {
+        for (invalid in listOf("${csv},,120,156", "${csv}10:00,122,,\n${csv},,120,156",
+            one.replace("10:00:00", "10:00:01"), one.replace("11:00:00", "11:00:01"))) {
+            assertFalse(repo.importMiFitness(preview(invalid)))
+        }
+        assertEquals(gym, dao.session(gym.id))
+        val approval = preview()
+        val other = swim.copy(timedFrom = start + 5 * MIN, timedTo = stop, startedAt = start + 5 * MIN, finishedAt = stop)
+        dao.upsert(other)
+        assertFalse(repo.importMiFitness(approval))
+        assertNotEquals(MiMatchState.READY, preview().items.single().state)
+        dao.upsert(swim)
+        dao.upsert(gym.copy(id = "twice"))
+        assertEquals(MiMatchState.AMBIGUOUS, preview().items.single().state)
+        assertNull(dao.sessionHr(gym.id))
+    }
+
+    @Test fun recoveryUsesOnlySavedWorkoutDurationsAndDoesNotExtendAutomaticReads() = runBlocking {
+        heart.pass()
+        assertTrue(fake.calls.isEmpty())
+        val plan = heart.previewRecovery()
+        assertEquals(listOf(gym, swim), plan.workouts.map { it.session })
+        assertTrue(fake.calls.isEmpty())
+        assertEquals(HeartRecoveryResult(2, 0, 0), heart.recoverHistory(plan))
+        assertEquals(listOf(HrRange(start, stop), hrWindow(swim, zone)), fake.calls)
+        assertEquals(HrRange(start, stop), hrWindow(requireNotNull(dao.session(gym.id)), zone))
+        assertEquals(swim, dao.session(swim.id))
+        assertEquals(60, dao.sessionHr(gym.id)?.sampleCount)
+        assertEquals(45, dao.sessionHr(swim.id)?.sampleCount)
+        assertTrue(heart.previewRecovery().workouts.isEmpty())
+        val file = repo.exportJson()
+        repo.importJson(file, replace = true)
+        assertEquals(60, dao.sessionHr(gym.id)?.sampleCount)
+        assertEquals(45, dao.sessionHr(swim.id)?.sampleCount)
+        assertTrue(heart.previewRecovery().workouts.isEmpty())
+    }
+
+    @Test fun emptyInvalidAndFailedReadsNeverSaveGymTimes() = runBlocking {
+        val plan = heart.previewRecovery()
+        fake.answer = { range ->
+            if (range.fromMs != start) throw IllegalStateException()
+            listOf(HeartRecord("mi", listOf(HeartPoint(start - 1, 110), HeartPoint(stop, 111), HeartPoint(start, 0))))
+        }
+        assertEquals(HeartRecoveryResult(0, 1, 0), heart.recoverHistory(plan))
+        fake.answer = { emptyList() }
+        assertEquals(HeartRecoveryResult(0, 0, 0), heart.recoverHistory(plan))
+        fake.answer = { awaitCancellation() }
+        val limited = HeartFill(dao, fake, scope, { repo.generation }, clocks, { zone }, readTimeoutMs = 50)
+        assertEquals(HeartRecoveryResult(0, 2, 0), limited.recoverHistory(limited.previewRecovery()))
+        assertEquals(gym, dao.session(gym.id))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun legacyDatesAndDurationsHaveStrictLimits() {
+        fun eligible(s: Session) = recoveryPlan(listOf(s), emptyList(), setOf(pool.id), zone, clocks.wall, 0).workouts.isNotEmpty()
+        for (length in listOf(10 * MIN, 240 * MIN)) assertTrue(eligible(gym.copy(finishedAt = start + length)))
+        for (length in listOf(0, 10 * MIN - 1, 240 * MIN + 1)) assertFalse(eligible(gym.copy(finishedAt = start + length)))
+        assertFalse(eligible(gym.copy(date = day.minusDays(1).iso())))
+        assertFalse(eligible(gym.copy(finishedAt = null)))
+        assertFalse(eligible(gym.copy(timedFrom = start)))
+        assertFalse(eligible(swim.copy(timedFrom = null, timedTo = null)))
+        assertFalse(eligible(swim.copy(exerciseId = "notPool")))
+        clocks.wall = stop - 1
+        assertFalse(eligible(gym))
+        assertFalse(eligible(swim.copy(finishedAt = stop)))
+        val other = swim.copy(timedFrom = stop, timedTo = stop + 30 * MIN, startedAt = stop, finishedAt = stop + 30 * MIN)
+        assertTrue(overlappingWorkouts(listOf(gym, other)).isEmpty())
+        assertEquals(setOf(gym.id, other.id), overlappingWorkouts(listOf(gym, other.copy(timedFrom = stop - 1))))
+    }
+
+    @Test fun offPartialStaleAndEarlierRecordingsStayExactlyAsSaved() = runBlocking {
+        val range = requireNotNull(hrWindow(swim, zone))
+        val partial = hrRow(swim.id, range, readHeart(sparse(range), range), clocks.wall, null)
+        val empty = hrRow(swim.id, range, readHeart(emptyList(), range), clocks.wall, null)
+        val removed = empty.copy(state = HrState.OFF)
+        for (row in listOf(partial, removed, empty.copy(fromMs = 1),
+            empty.copy(earlier = listOf(EarlierHr("band", "0:120"))))) {
+            dao.upsertSessionHr(row)
+            assertFalse(heart.previewRecovery().workouts.any { it.session == swim })
+            assertEquals(row, dao.sessionHr(swim.id))
+        }
+        dao.upsertSessionHr(removed.copy(sessionId = gym.id, fromMs = start, toMs = stop))
+        assertTrue(heart.previewRecovery().workouts.isEmpty())
+        assertFalse(repo.importMiFitness(preview()))
+        assertEquals(gym, dao.session(gym.id))
+    }
+
+    @Test fun onlyTheWorkoutsOwnBandRowsCanSupplyRecovery() = runBlocking {
+        dao.recordBandHr("some-other-session", start + MIN, 144)
+        val actual = HeartPoint(start + 2 * MIN, 119)
+        dao.recordBandHr(gym.id, actual.timeMs, actual.bpm)
+        fake.answer = { listOf(HeartRecord(BAND_ORIGIN, listOf(HeartPoint(start + MIN, 144), actual))) }
+        assertEquals(1, heart.recoverHistory(heart.previewRecovery()).saved)
+        val row = requireNotNull(dao.sessionHr(gym.id))
+        assertEquals(1, row.sampleCount)
+        assertEquals(119, rowBuckets(row).single().bpm)
+        assertNull(row.avgHr)
+        assertNull(dao.sessionHr(swim.id))
+    }
+
+    @Test fun recoveryRespectsRemovalsSportChangesAndNewOverlapsWhileReading() = runBlocking {
+        val plan = heart.previewRecovery()
+        fake.hold()
+        val pending = async { heart.recoverHistory(plan) }
+        withTimeout(5_000) { fake.reached.await() }
+        val ride = swim.copy(id = "ride", exerciseId = "bike", startedAt = start, finishedAt = stop,
+            timedFrom = start, timedTo = stop)
+        dao.upsert(ride)
+        assertTrue(heart.removeHeartRate(ride.id))
+        dao.upsert(pool.copy(modalityId = "bike"))
+        fake.release()
+        assertEquals(HeartRecoveryResult(0, 0, 2), pending.await())
+        assertEquals(gym, dao.session(gym.id))
+        assertEquals(HrState.OFF, dao.sessionHr(ride.id)?.state)
+        assertNull(dao.sessionHr(swim.id))
+        assertNull(dao.sessionHr(gym.id))
+    }
+
+    @Test fun identicalRestoreAndCancellationInvalidateTheWholeRun() = runBlocking {
+        val plan = heart.previewRecovery()
+        fake.hold()
+        val pending = async { heart.recoverHistory(plan) }
+        withTimeout(5_000) { fake.reached.await() }
+        repo.importJson(repo.exportJson(), replace = true)
+        fake.release()
+        assertEquals(0, pending.await().saved)
+        assertEquals(1, fake.calls.size)
+        fake.hold()
+        val cancel = launch { heart.recoverHistory(heart.previewRecovery()) }
+        withTimeout(5_000) { fake.reached.await() }
+        cancel.cancelAndJoin()
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        assertEquals(gym, dao.session(gym.id))
+    }
+
+    @Test fun aDifferentZoneAndChangedClockCannotAuthorizeOldTimes() = runBlocking {
+        val plan = heart.previewRecovery()
+        val file = preview()
+        zone = ZoneId.of("UTC")
+        assertEquals(0, heart.recoverHistory(plan).saved)
+        assertFalse(repo.importMiFitness(file))
+        zone = TEST_ZONE
+        clocks.wall = swim.startedAt
+        assertEquals(0, heart.recoverHistory(plan).saved)
+        assertFalse(repo.importMiFitness(file))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        assertEquals(gym, dao.session(gym.id))
+    }
+
+    @Test fun recheckKeepsNewerDataAndTheApprovedSourceMinutes() = runBlocking {
+        val original = heart.previewRecovery()
+        val file = preview()
+        assertTrue(repo.importMiFitness(file))
+        assertEquals(HeartRecoveryResult(1, 0, 1), heart.recoverHistory(original))
+        val imported = requireNotNull(dao.sessionHr(gym.id))
+        assertEquals(0, imported.sampleCount)
+        assertNotNull(imported.miFitness)
+        val next = heart.previewRecovery()
+        assertEquals(gym.id, next.workouts.single().session.id)
+        assertEquals(HeartRecoveryResult(1, 0, 0), heart.recoverHistory(next))
+        assertEquals(imported.miFitness, dao.sessionHr(gym.id)?.miFitness)
+        assertEquals(60, dao.sessionHr(gym.id)?.sampleCount)
+        assertTrue(heart.removeHeartRate(gym.id))
+        assertEquals(0, heart.recoverHistory(next).saved)
+        assertEquals(HrState.OFF, dao.sessionHr(gym.id)?.state)
+    }
+
+    @Test fun midnightUsesTheSavedGymDateAndChecksClaimsAgain() = runBlocking {
+        val late = gym.copy(startedAt = at(23, 40, day), finishedAt = at(0, 20, day.plusDays(1)))
+        dao.upsert(late)
+        val point = at(0, 1, day.plusDays(1))
+        val file = preview("gym,${day}T23:40:00+05:00,${day.plusDays(1)}T00:20:00+05:00,00:01,111,,")
+        assertEquals(MiMatchState.READY, file.items.single().state)
+        val data = file.items.single().workout
+        assertEquals(listOf(MiMinute(point, 111)), data.minutes)
+        dao.upsertSessionHr(SessionHr("prior", data.fromMs, data.toMs, HrState.NONE,
+            fetchedAt = clocks.wall, miFitness = data))
+        assertFalse(repo.importMiFitness(file))
+        assertEquals(late, dao.session(gym.id))
+        assertNull(dao.sessionHr(gym.id))
+    }
+
+    @Test fun aSwimNeverGetsReadingsFromTheMinuteAfterItsFinish() = runBlocking {
+        val end = requireNotNull(swim.timedTo)
+        dao.upsert(swim.copy(sourceId = null, finishedAt = end + MIN))
+        fake.answer = { listOf(HeartRecord("mi", listOf(HeartPoint(end, 136), HeartPoint(end + 1, 134)))) }
+        assertEquals(0, heart.recoverHistory(heart.previewRecovery()).saved)
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
+    @Test fun providerAndFileImportsRollBackNewTimesOnDatabaseFailure() = runBlocking {
+        val both = preview("$one\nswim,${day}T08:00:00+05:00,${day}T08:45:00+05:00,08:02,119,,")
+        assertTrue(both.items.all { it.state == MiMatchState.READY })
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_insert BEFORE INSERT ON session_hr WHEN NEW.sessionId = 's' BEGIN SELECT RAISE(ABORT, 'full'); END"
+        )
+        assertTrue(runCatching { repo.importMiFitness(both) }.isFailure)
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        assertEquals(gym, dao.session(gym.id))
+        assertTrue(runCatching { heart.recoverHistory(heart.previewRecovery()) }.isFailure)
+        assertTrue(dao.sessionHrOnce().isEmpty())
+        assertEquals(gym, dao.session(gym.id))
+    }
+}

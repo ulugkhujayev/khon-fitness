@@ -17,8 +17,9 @@ What it does now:
   first movement. Drag to rotate the model or pinch to zoom. Tap Start
   when you are ready. The same guide appears in the stretch editor.
 - Check [heart rate](SPEC.md#heart-rate) from Health Connect or the band.
-  See saved Mi Fitness readings on a graph or
-  [import a local file](SPEC.md#mi-fitness-files).
+  In Settings, open Heart rate data and choose Find missing readings
+  to check older gym workouts and swims. You can also
+  [import a local Mi Fitness file](SPEC.md#mi-fitness-files).
 - JSON export and import.
 - Check for update from Settings: downloads the latest release APK from
   this repo and installs it over the old build.

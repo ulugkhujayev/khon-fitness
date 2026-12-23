@@ -609,12 +609,10 @@ show one row per work interval for manual entry.
 
 ## Heart rate
 
-The app reads the band's heart rate from Health Connect, and the band
-values it stored itself during a timer run (`band_hr`), for the time range
-of each workout. It reads only, writes only `session_hr`, and never writes a
-column the owner can type into. A typed value shows where it exists; a
-measured value shows only where the typed one is empty. No data is better
-than wrong data. An uncertain time gives no range. A thin read gives no
+Khon reads Health Connect and the band values it saved during a timer
+run (`band_hr`). It stores measurements in `session_hr`. It never writes
+to Health Connect or changes a value the owner entered. A typed value
+takes precedence over a measured value. Sparse readings do not give a
 workout summary.
 
 ### Saved heart rate readings
@@ -631,6 +629,21 @@ readings and never estimates missing values.
 
 Khon keeps your saved readings on this phone. It sends no health data
 over the network. Mi Fitness manages its own cloud settings.
+
+### Find missing readings
+
+Open Settings, then Heart rate data. Choose Find missing readings to
+check past gym sessions and swims, including those over 30 days old.
+Review the proposed times before starting the check. For an older gym
+session, Khon uses the start and finish it recorded for the workout.
+A swim needs a recorded time range from the band or timer.
+
+Khon checks Health Connect and its own band records once. It skips
+overlapping workouts, removed readings and sessions that already have
+a recording. It keeps Mi Fitness minutes separate. If the check finds
+readings, Khon saves them and any newly confirmed gym times together.
+If a workout changes during the check, Khon skips that workout. No
+readings means no change to its times.
 
 ### Mi Fitness files
 
@@ -658,6 +671,12 @@ five minutes at the end of a gym session. The overlap must cover at least
 90 percent of the longer interval. The extra minute used for cardio
 provider reads does not extend the workout. Check both time ranges and
 the list of skipped items before choosing Import.
+
+For a gym session without a confirmed range, both file times must match
+Khon's start and finish to the second. At least one whole minute with
+a reading must fit inside both intervals. Khon shows the proposed times
+before you choose Use times and import. A summary alone cannot confirm
+the times.
 
 Khon checks the preview again inside the write transaction. A changed
 record cancels the import. A repeat adds only missing values. A conflict
@@ -760,8 +779,9 @@ nothing. The maximum is always the measured one.
 - The cardio form shows the measured average, and each round's measured
   average, as the placeholder of an empty field. Save writes only what the
   owner typed.
-- Settings has a "Heart rate data" row. Its screen lists the finished
-  sessions of the last 30 days and older sessions with Mi Fitness data.
+- Settings has a "Heart rate data" row. Its screen lists all finished gym
+  workouts and swims. It also lists other sessions from the last 30 days
+  and older sessions with Mi Fitness data.
   It shows the latest session first, with the name over the date and
   the state on the right ("avg 128 · max 164", "Partial data", "No
   readings", "Removed", "Not read", "No time range"). A tap opens a sheet with
@@ -794,9 +814,9 @@ nothing. The maximum is always the measured one.
   rate. Granting access starts a new pass.
 
 Review of a finished session with a range shows its heart rate as one
-picture. A stale or removed row shows nothing. For swims, Review labels
+picture. A stale or removed row shows nothing. For gym sessions and swims, Review labels
 incomplete readings "Partial heart rate" and shows the available points.
-These readings do not count toward scores, load or the measured maximum.
+These readings do not count toward scores, load, set statistics or the measured maximum.
 If the swim has no readings, Review shows the read status.
 With a filled row, a chart sits under the header
 figures: the buckets as a curve, cut where two neighbors are more than 60 s

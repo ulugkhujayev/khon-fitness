@@ -1,6 +1,9 @@
 package dev.mirzohidkhon.khonfitness
 
 import android.app.Application
+import android.app.job.JobScheduler
+import android.content.ComponentName
+import android.content.Context
 import dev.mirzohidkhon.khonfitness.data.BandHrWriter
 import dev.mirzohidkhon.khonfitness.data.CombinedHeartSource
 import dev.mirzohidkhon.khonfitness.data.HeartFill
@@ -12,11 +15,9 @@ import dev.mirzohidkhon.khonfitness.data.NightStore
 import dev.mirzohidkhon.khonfitness.data.Targets
 import dev.mirzohidkhon.khonfitness.data.SessionOrigins
 import dev.mirzohidkhon.khonfitness.data.WindowSince
-import dev.mirzohidkhon.khonfitness.data.WorkoutOffsets
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthSleepSource
 import dev.mirzohidkhon.khonfitness.timer.ServiceTimerControl
-import dev.mirzohidkhon.khonfitness.sync.MiSync
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -36,19 +37,13 @@ class KhonApp : Application() {
     val settings: DataStore<Preferences> by lazy { PreferenceDataStoreFactory.create(scope = scope) { preferencesDataStoreFile("settings") } }
     val maxHeartRate: MaxHeartRate by lazy { MaxHeartRate(settings) }
     val targets: Targets by lazy { Targets(settings) }
-    internal val miSync: MiSync by lazy { MiSync(this) }
-    internal val workoutOffsets by lazy { WorkoutOffsets(getSharedPreferences("workout_offsets", MODE_PRIVATE)) }
     val repo: KhonRepository by lazy {
         KhonRepository(
             db.dao(), WindowSince(settings), SessionOrigins(settings),
-            requestFill = {
-                heartFill.fillHeartRate()
-                scope.launch(Dispatchers.Main) { miSync.request() }
-            },
+            requestFill = { heartFill.fillHeartRate() },
             timer = ServiceTimerControl(this),
             drainBand = { bandHrWriter.drained() },
             importHeart = HeartSource { heartFill.importSource.records(it) },
-            workoutOffsets = workoutOffsets,
         )
     }
     /** The one writer of the band's live values in the process. */
@@ -58,7 +53,10 @@ class KhonApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (miSync.state.value.enabled) miSync.refresh()
+        scope.launch {
+            runCatching { removeLegacyMiSync() }
+                .onFailure { android.util.Log.w("Khon", "Could not remove old sync settings", it) }
+        }
         scope.launch { repo.seedIfEmpty() }
         scope.launch {
             // The widget must follow data changes even when Today navigates away immediately.
@@ -66,4 +64,14 @@ class KhonApp : Application() {
                 .collect { TodayWidget.refresh(this@KhonApp) }
         }
     }
+}
+
+internal fun Context.removeLegacyMiSync() {
+    val jobId = 3817
+    val scheduler = getSystemService(JobScheduler::class.java)
+    if (scheduler?.getPendingJob(jobId)?.service == ComponentName(this, "$packageName.sync.MiSyncJob")) {
+        scheduler.cancel(jobId)
+    }
+    deleteSharedPreferences("automatic_sync")
+    deleteSharedPreferences("workout_offsets")
 }

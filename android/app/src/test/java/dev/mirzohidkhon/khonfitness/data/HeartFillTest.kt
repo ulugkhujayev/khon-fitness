@@ -78,6 +78,48 @@ class HeartFillTest {
 
     private fun fresh() { close(); open() }
 
+    @Test fun olderReadsRecheckRestoresAndZoneChangesAfterTheTransactionQueue() = runBlocking {
+        gym("earlier")
+        clocks.wall += 45 * DAY_MS
+        var generation = 0L
+        val reader = HeartFill(dao, heart, scope, { generation }, clocks, { zone })
+        val history = object : OlderHeartSource {
+            override suspend fun access() = HistoryAccess.GRANTED
+            override suspend fun records(range: HrRange) = heart.records(range)
+        }
+        for (change in listOf<() -> Unit>({ generation++ }, { zone = ZoneOffset.UTC })) {
+            val plan = reader.previewRecovery()
+            assertEquals(1, plan.olderOnly().workouts.size)
+            onTransaction = change
+            assertEquals(HeartRecoveryResult(0, 0, 1), reader.recoverOlder(plan, history))
+            assertTrue(heart.calls.isEmpty())
+        }
+    }
+
+    @Test fun losingHistoryAccessDuringCommitRollsBackBothTheRecordingAndItsTimes() = runBlocking {
+        val gym = gym("earlier").copy(timedFrom = null, timedTo = null)
+        dao.upsert(gym)
+        clocks.wall += 45 * DAY_MS
+        val plan = fill.previewRecovery()
+        for (afterWrite in listOf(false, true)) {
+            var allowed = true
+            val history = object : OlderHeartSource {
+                override suspend fun access(): HistoryAccess {
+                    if (!allowed || afterWrite && dao.sessionHr(gym.id) != null) return HistoryAccess.REQUESTABLE
+                    return HistoryAccess.GRANTED
+                }
+
+                override suspend fun records(range: HrRange): List<HeartRecord> {
+                    if (!afterWrite) onTransaction = { allowed = false }
+                    return everyMinute(range)
+                }
+            }
+            assertEquals(HeartRecoveryResult(0, 1, 0), fill.recoverOlder(plan, history))
+            assertEquals(gym, dao.session(gym.id))
+            assertNull(dao.sessionHr(gym.id))
+        }
+    }
+
     private fun range(day: LocalDate, fromH: Int = 18, minutes: Long = 40) = HrRange(at(fromH, 0, day), at(fromH, 0, day) + minutes * MIN)
 
     private suspend fun gym(id: String, r: HrRange = gymRange): Session {

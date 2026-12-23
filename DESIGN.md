@@ -199,10 +199,20 @@ padded cards, per-item buttons, "Updated" lines.
   A row speaks its label and each value with its period's range.
 - Heart rate data has a Back button and an "Import Mi Fitness file" action.
   Keep that action available without Health Connect. The preview sheet
-  shows both time ranges, the readings and any skipped items above Import
-  and Cancel. Review and the detail sheet group Mi Fitness values under
+  shows both time ranges, the readings and any skipped items. Use
+  "Use times and import" when the import confirms older gym times.
+  Otherwise keep "Import". Review and the detail sheet group Mi Fitness values under
   their own heading. Show each daily reading with its clock minute and
   bpm. Show a reported summary in a separate group. Leave gaps unfilled.
+- For gym sessions and swims, put "Find missing readings" in the same
+  group. The sheet shows the workout count and any gym times that need
+  confirmation. Keep the action and Cancel visible as the list scrolls.
+  Show a brief result under the group. Include the year on older dates.
+- Show "Older workouts" below the count when Health Connect supports
+  history and the list has eligible workouts. Show the older count
+  and proposed times in the same sheet. Explain the scope of the
+  permission before "Allow older readings". After Android returns,
+  wait for "Use workout times" or "Check" before reading heart rate.
 - The session list uses 56 px rows. Set the session name in 17 above the
   date in 15 muted. Show the state on the right in 15 muted with tabular
   figures ("avg 128 · max 164", "Partial data", "3 readings",

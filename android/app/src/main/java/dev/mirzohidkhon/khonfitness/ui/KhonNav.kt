@@ -96,11 +96,10 @@ object Routes {
 }
 
 @Composable
-fun KhonNav(onDestination: (String?) -> Unit = {}) {
+fun KhonNav() {
     val nav = rememberNavController()
     val vm: AppViewModel = viewModel()
     val entry by nav.currentBackStackEntryAsState()
-    LaunchedEffect(entry, onDestination) { onDestination(entry?.destination?.route) }
     val route = entry?.destination?.route ?: Routes.TODAY
     val tab = TABS.indexOf(route)
     // Widget and notification requests are consumed by Today. Return there first, or a request that lands on

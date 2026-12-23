@@ -87,10 +87,15 @@ fun hrStateText(s: Session, facts: HrFacts): String = when (facts) {
 fun hrStateSpoken(s: Session, facts: HrFacts): String =
     if (facts is HrFacts.Filled) spokenAvgMax(facts.row.avgHr, facts.row.maxHr) ?: "No data" else hrStateText(s, facts)
 
-fun hrDataSessions(sessions: List<Session>, today: LocalDate, hasImport: (Session) -> Boolean = { false }): List<Session> {
+internal fun Session.isGymOrSwim(swimIds: Set<String>): Boolean =
+    itemType == ItemType.PROGRAM || (itemType == ItemType.CARDIO && exerciseId in swimIds)
+
+fun hrDataSessions(
+    sessions: List<Session>, today: LocalDate, swimIds: Set<String> = emptySet(), hasImport: (Session) -> Boolean = { false },
+): List<Session> {
     val from = today.minusDays(30).iso()
     val to = today.iso()
-    return sessions.filter { it.finished && it.date <= to && (it.date >= from || hasImport(it)) }
+    return sessions.filter { it.finished && it.date <= to && (it.date >= from || it.isGymOrSwim(swimIds) || hasImport(it)) }
         .sortedWith(compareByDescending<Session> { it.date }.thenByDescending { it.startedAt })
 }
 

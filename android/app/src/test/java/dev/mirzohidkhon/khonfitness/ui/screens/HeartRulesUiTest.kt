@@ -94,13 +94,22 @@ class HeartRulesUiTest {
         assertEquals("No time range", hrStateText(gym(r = null), facts(gym(r = null), null)))
 
         val today = LocalDate.of(2026, 12, 20)
-        val d30 = gym("d30", date = today.minusDays(30))
-        val d31 = gym("d31", date = today.minusDays(31))
+        val d30 = cardio().copy(id = "d30", date = today.minusDays(30).iso())
+        val d31 = cardio().copy(id = "d31", date = today.minusDays(31).iso())
         val todayEarly = gym("t1", date = today).copy(startedAt = at(7, 0, today))
         val todayLate = gym("t2", date = today).copy(startedAt = at(19, 0, today))
         val open = gym("open", date = today).copy(finishedAt = null)
         val yesterday = gym("y", date = today.minusDays(1))
         assertEquals(listOf("t2", "t1", "y", "d30"), hrDataSessions(listOf(d31, d30, todayEarly, open, yesterday, todayLate), today).map { it.id })
+    }
+
+    @Test fun historyKeepsEarlierGymAndImportsButNeverFutureOrOpenSessions() {
+        val old = gym(date = day.minusYears(1), r = null)
+        val imported = cardio().copy(date = old.date, startedAt = old.startedAt - 1)
+        val future = old.copy(id = "future", date = day.plusDays(1).iso())
+        val open = old.copy(id = "open", finishedAt = null)
+        val sessions = listOf(imported, future, old, open)
+        assertEquals(listOf(old, imported), hrDataSessions(sessions, day) { it == imported })
     }
 
     @Test fun `the sheet's facts for a filled, a sparse, a two-package and an empty row, absent when null`() {

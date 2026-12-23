@@ -297,12 +297,19 @@ class MiFitnessStorageTest {
 
     @Test fun theSameMinuteCannotBeClaimedByTwoWorkoutsAcrossFilesOrBackups() = runBlocking {
         val strength = gym.copy(startedAt = from - 5 * MIN, timedFrom = from - 5 * MIN, timedTo = to, finishedAt = to)
+        dao.upsert(swim.copy(startedAt = from - DAY_MS, finishedAt = to - DAY_MS,
+            timedFrom = from - DAY_MS, timedTo = to - DAY_MS, date = day.minusDays(1).iso()))
         dao.upsert(strength)
         val overlap = "gym,${day}T03:55:00Z,${day}T04:40:00Z,04:01,147,,"
         val earlier = preview(overlap)
         assertEquals(MiMatchState.READY, earlier.items.single().state)
         val gymData = earlier.items.single().workout
+        dao.upsert(swim)
+        assertEquals(MiMatchState.AMBIGUOUS, preview(overlap).items.single().state)
+        assertFalse(repo.importMiFitness(earlier))
+        dao.upsert(gym)
         assertTrue(repo.importMiFitness(preview(first)))
+        dao.upsert(strength)
         assertFalse(repo.importMiFitness(earlier))
         assertEquals(MiMatchState.CONFLICT, preview(overlap).items.single().state)
         val gymRow = SessionHr(gym.id, from - 5 * MIN, to, HrState.NONE, fetchedAt = to, miFitness = gymData)

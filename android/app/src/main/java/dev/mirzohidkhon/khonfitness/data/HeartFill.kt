@@ -26,7 +26,7 @@ enum class HrReread { FILLED, WAITING, NONE, FAILED, BAND_FAILED, NO_RANGE, DROP
 const val FOREGROUND_GAP_MS = 10 * 60_000L
 
 /**
- * The heart rate reader of the app: it writes only `session_hr`. One runner: a request while a pass runs makes it run
+ * The automatic reader only writes `session_hr`. One runner: a request while a pass runs makes it run
  * once more after it ends, and no caller waits for it. One provider read at a time, for the runner and the explicit
  * calls alike. [generation] is the repository's ([KhonRepository.generation]).
  */
@@ -63,7 +63,7 @@ class HeartFill(
     }
     private val readLock = Mutex()
     internal val importSource = HeartSource { range -> readLock.withLock { readRecords(range) } }
-    private enum class Trigger { PASS, SWIM_REVIEW, AUTOMATIC, EXPLICIT }
+    private enum class Trigger { PASS, SWIM_REVIEW, EXPLICIT }
     private val rereads = mutableMapOf<String, CompletableDeferred<HrReread>>()
     private var lastForeground: Long? = null
 
@@ -119,12 +119,77 @@ class HeartFill(
 
     suspend fun refreshSwim(sessionId: String): HrReread = read(sessionId, Trigger.SWIM_REVIEW)
 
-    internal suspend fun refreshMissing(sessionId: String, current: () -> Boolean): HrReread =
-        read(sessionId, Trigger.AUTOMATIC, current)
+    suspend fun previewRecovery(): HeartRecoveryPlan = dao.previewRecovery(zone(), clocks.wallMs(), generation())
 
-    private suspend fun readRecords(range: HrRange): List<HeartRecord> {
+    suspend fun recoverHistory(plan: HeartRecoveryPlan): HeartRecoveryResult = recover(plan, null)
+
+    internal suspend fun recoverOlder(plan: HeartRecoveryPlan, history: OlderHeartSource): HeartRecoveryResult =
+        recover(plan.olderOnly(), history)
+
+    private class WorkoutChanged : Exception()
+
+    private suspend fun olderRecords(
+        plan: HeartRecoveryPlan, workout: HeartRecoveryWorkout, history: OlderHeartSource,
+    ): List<HeartRecord> = readLock.withLock {
+        if (history.access() != HistoryAccess.GRANTED) throw SecurityException("History access unavailable")
+        readRecords(workout.sampleRange) { range ->
+            history.records(range) {
+                val current = previewRecovery()
+                if (current.generation != plan.generation || current.zone != plan.zone ||
+                    workout !in current.olderOnly().workouts || generation() != plan.generation || zone() != plan.zone) {
+                    throw WorkoutChanged()
+                }
+            }
+        }
+    }
+
+    private suspend fun recover(plan: HeartRecoveryPlan, history: OlderHeartSource?): HeartRecoveryResult {
+        val rows = mutableListOf<SessionHr>()
+        val failed = mutableSetOf<String>()
+        val denied = HeartRecoveryResult(0, plan.workouts.size, 0)
+        for (workout in plan.workouts) {
+            currentCoroutineContext().ensureActive()
+            if (plan.generation != generation() || plan.zone != zone()) {
+                return HeartRecoveryResult(0, 0, plan.workouts.size)
+            }
+            var bandOnly = false
+            val records = try {
+                if (history == null) importSource.records(workout.range) else olderRecords(plan, workout, history)
+            } catch (_: WorkoutChanged) {
+                continue
+            } catch (e: HealthReadFailed) {
+                if (history != null) {
+                    failed += workout.session.id
+                    continue
+                }
+                bandOnly = true
+                e.band
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (history != null && e is SecurityException) return denied
+                failed += workout.session.id
+                continue
+            }
+            val row = dao.historyReading(workout, records, clocks.wallMs())
+            if (row != null) rows += row
+            else if (bandOnly) failed += workout.session.id
+        }
+        currentCoroutineContext().ensureActive()
+        return try {
+            dao.commitRecovery(plan, rows, failed, zone, clocks, generation) {
+                if (history != null && history.access() != HistoryAccess.GRANTED) {
+                    throw SecurityException("History access unavailable")
+                }
+            }
+        } catch (e: SecurityException) {
+            if (history == null) throw e
+            denied
+        }
+    }
+
+    private suspend fun readRecords(range: HrRange, reader: HeartSource = source): List<HeartRecord> {
         val result = withTimeoutOrNull(readTimeoutMs) {
-            val read = runCatching { source.records(range) }
+            val read = runCatching { reader.records(range) }
             currentCoroutineContext().ensureActive()
             read
         } ?: error("Heart rate read timed out")
@@ -161,7 +226,7 @@ class HeartFill(
      * When Health Connect failed, the band's values alone count only if they fill a session that has no `filled` row;
      * else the read failed: without Health Connect's answer a read never replaces a summary.
      */
-    private suspend fun read(sessionId: String, trigger: Trigger, current: () -> Boolean = { true }): HrReread = readLock.withLock {
+    private suspend fun read(sessionId: String, trigger: Trigger): HrReread = readLock.withLock {
         val began = generation()
         val session = dao.session(sessionId) ?: return@withLock HrReread.NO_RANGE
         val currentZone = zone()
@@ -181,15 +246,6 @@ class HeartFill(
                     HrFacts.Removed, is HrFacts.Filled -> return@withLock HrReread.DROPPED
                     else -> Unit
                 }
-            }
-            Trigger.AUTOMATIC -> {
-                val now = clocks.wallMs()
-                if (!current() || !fillDue(range.toMs, now) || session.finishedAt == null || session.finishedAt > now ||
-                    (session.itemType != ItemType.PROGRAM && !isSwim()) ||
-                    (from != null && (from.state !in setOf(HrState.WAITING, HrState.NONE) ||
-                        from.fromMs != range.fromMs || from.toMs != range.toMs ||
-                        spanMs(from.fetchedAt, now) in 0 until FOREGROUND_GAP_MS))
-                ) return@withLock HrReread.DROPPED
             }
             Trigger.EXPLICIT -> Unit
         }
@@ -223,9 +279,9 @@ class HeartFill(
                 else -> from.copy(state = fresh.state, fetchedAt = fresh.fetchedAt)
             }
         } else fresh
-        val target = session.takeIf { trigger == Trigger.AUTOMATIC || trigger == Trigger.SWIM_REVIEW }
+        val target = session.takeIf { trigger == Trigger.SWIM_REVIEW }
         val wrote = try {
-            dao.commitSessionHr(row, from, zone, target) { current() && generation() == began }
+            dao.commitSessionHr(row, from, zone, target) { generation() == began }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

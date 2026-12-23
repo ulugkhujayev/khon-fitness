@@ -148,18 +148,19 @@ fun workoutPicture(
 ): WorkoutPicture? {
     val range = hrWindow(session, zone) ?: return null
     if (facts is HrFacts.NoRange) return null
-    val partial = if (swim && session.itemType == ItemType.CARDIO) when (facts) {
+    val gym = session.itemType == ItemType.PROGRAM
+    val partial = if (gym || (swim && session.itemType == ItemType.CARDIO)) when (facts) {
         is HrFacts.Waiting -> facts.row
         is HrFacts.None -> facts.row
         else -> null
     } else null
-    val buckets = if (partial == null) pictureBuckets(facts) else chartBuckets(partial).filter { it.bpm in BPM_MIN..BPM_MAX }
+    val filled = pictureBuckets(facts)
+    val buckets = if (partial == null) filled else chartBuckets(partial).filter { it.bpm in BPM_MIN..BPM_MAX }
     val partialBpm = if (partial != null && buckets.isNotEmpty()) {
         val low = buckets.minOf { it.bpm }
         val high = buckets.maxOf { it.bpm }
         if (low == high) "$low" else "$low to $high"
     } else null
-    val gym = session.itemType == ItemType.PROGRAM
     val marked = if (gym) setMarks(range, logs) else emptyList()
     val bands = if (gym) emptyList() else roundBands(range, rounds)
     val startClock = clockAt(range.fromMs, zone)
@@ -178,7 +179,7 @@ fun workoutPicture(
         axis = bpmAxis(buckets),
         markOffsetsMs = marked.map { it.checkedAt!! - range.fromMs },
         bands = bands,
-        rows = setMarkRows(range, marked, buckets, zone),
+        rows = setMarkRows(range, marked, filled, zone),
         startClock = startClock,
         endClock = endClock,
         spoken = spoken,

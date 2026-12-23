@@ -46,6 +46,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -100,12 +102,12 @@ class MiFitnessImportTest {
     private val gym = Session("g", day.iso(), from, to, ItemType.PROGRAM, programId = "p", programName = "Strength",
         timedFrom = from, timedTo = to)
     private val header = "sport,start,end,minute,bpm,average,maximum"
-    private fun stamp(minute: Int) = time(10, minute).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-    private val csv = """
+    private fun stamp(hour: Int, minute: Int) = time(hour, minute).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    private fun csv(gymHour: Int = 10) = """
         $header
-        swim,${stamp(0)},${stamp(45)},10:00,99,,
-        swim,${stamp(0)},${stamp(45)},10:08,113,,
-        gym,${stamp(0)},${stamp(47)},,,121,158
+        swim,${stamp(10, 0)},${stamp(10, 45)},10:00,99,,
+        swim,${stamp(10, 0)},${stamp(10, 45)},10:08,113,,
+        gym,${stamp(gymHour, 0)},${stamp(gymHour, 47)},,,121,158
     """.trimIndent()
 
     @Before fun open() {
@@ -157,17 +159,13 @@ class MiFitnessImportTest {
     }
     private fun absent(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-    @Test fun automaticSyncStartsOffAndCancelDoesNotLaunchAnything() {
+    @Test fun heartDataHasNoScreenControlSetupAndWaitsForAnExplicitFileChoice() {
         screen()
-        compose.onNodeWithText("Automatic sync").assertHasClickAction()
-        compose.onNodeWithText("Off").assertExists()
-        tap("Automatic sync")
-        waitText("Turn on")
-        shot("sync-off")
-        tap("Cancel")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Turn on").fetchSemanticsNodes().isEmpty() }
+        absent("Automatic sync")
+        absent("Find missing readings")
+        absent("Accessibility")
         assertEquals(0, launches)
-        compose.onNodeWithText(action).assertIsEnabled()
+        compose.onNodeWithText(action).assertIsEnabled().assertHasClickAction()
     }
 
     @Test fun localPickerHandlesCancellationAndBadFilesWithoutHealthConnect() {
@@ -188,7 +186,7 @@ class MiFitnessImportTest {
         tap(action)
         waitText("Could not read")
         shot("invalid")
-        file(csv)
+        file(csv())
         tap(action)
         waitText("Nothing to import")
         waitText("No matching session")
@@ -231,26 +229,43 @@ class MiFitnessImportTest {
         shot("mixed-end")
     }
 
-    private fun prepare() {
+    private fun openMixedPreview(gymHour: Int) {
+        val start = time(gymHour, 0, 15).toInstant().toEpochMilli()
+        val finish = time(gymHour, 45).toInstant().toEpochMilli()
         io {
             dao.upsert(Exercise("pool", "Pool swim", Kind.CARDIO, modalityId = "swim"))
             dao.upsert(swim)
-            dao.upsert(gym)
+            dao.upsert(gym.copy(startedAt = start, finishedAt = finish, timedFrom = start, timedTo = finish))
             dao.upsertSessionHr(SessionHr("s", from, to, HrState.NONE, fetchedAt = to))
         }
-        file(csv)
+        file(csv(gymHour))
         screen()
         waitRow(", No readings")
         tap(action)
-        waitText("113 bpm")
+    }
+
+    @Test fun overlappingGymAndSwimSkipBothTheSummaryAndTheMinute() {
+        openMixedPreview(gymHour = 10)
+        waitText("Nothing to import")
+        compose.onAllNodesWithText("Skipped · More than one possible match").assertCountEquals(2)
+        absent("113 bpm")
+        absent("121 bpm")
+        absent("158 bpm")
+        compose.onNodeWithText("Import").assertDoesNotExist()
+        shot("overlapping-workouts")
+        tap("Close")
+        assertNull(io { dao.sessionHr(gym.id) })
+        assertEquals(SessionHr("s", from, to, HrState.NONE, fetchedAt = to), io { dao.sessionHr(swim.id) })
     }
 
     @Test fun previewOnlyWritesOnConfirmationAndRejectsAChangedSession() {
-        prepare()
+        openMixedPreview(gymHour = 11)
+        waitText("113 bpm")
         waitText("1 minute omitted")
-        compose.onAllNodesWithText("10:00:15 to 10:45", substring = true, useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("Khon · $day · 10:00:15 to 10:45").assertExists()
+        compose.onNodeWithText("Khon · $day · 11:00:15 to 11:45").assertExists()
         waitText("10:08")
-        waitText("10:00 to 10:47")
+        waitText("11:00 to 11:47")
         waitText("121 bpm")
         waitText("158 bpm")
         absent("99 bpm")
@@ -271,7 +286,8 @@ class MiFitnessImportTest {
     }
 
     private fun confirm() {
-        prepare()
+        openMixedPreview(gymHour = 11)
+        waitText("113 bpm")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Import"))
         val submit = compose.onNodeWithText("Import").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnIdle { submit(); submit() }
@@ -280,7 +296,148 @@ class MiFitnessImportTest {
         waitRow(", Mi Fitness summary")
     }
 
-    @Test fun olderImportsStayVisibleUntilRemovalAndExcludeStaleOrInvalidRows() {
+    @Config(qualifiers = "w320dp-h560dp", fontScale = 1.6f)
+    @Test fun compactRecoveryShowsSavedTimesAndKeepsApprovalVisibleWithLargeText() {
+        io {
+            for (i in 1L..12L) {
+                val date = day.minusYears(1).minusDays(i)
+                val start = date.atTime(9, 15).atZone(zone).toInstant().toEpochMilli()
+                dao.upsert(gym.copy(id = "g$i", date = date.iso(), startedAt = start, finishedAt = start + 2_700_000,
+                    timedFrom = null, timedTo = null))
+            }
+        }
+        screen()
+        waitRow("Strength,")
+        shot("recovery-large")
+        compose.onAllNodesWithContentDescription("Strength,", substring = true)[0].performScrollTo()
+        shot("recovery-rows")
+        compose.onNodeWithText("Find missing readings").performScrollTo()
+        tap("Find missing readings")
+        waitText("12 workouts")
+        waitText("09:15 to 10:00")
+        compose.onNodeWithText("Use workout times").assertIsDisplayed()
+        shot("recovery-times")
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(11)
+        shot("recovery-scroll")
+        tap("Cancel")
+        assertTrue(fake.calls.isEmpty())
+    }
+
+    @Test fun untimedGymPreviewShowsKhonTimesBeforeApproval() {
+        val workout = MiWorkout("gym", time(10, 0).toInstant().toEpochMilli(), to,
+            time(10, 0).offset.totalSeconds / 60, listOf(MiMinute(time(10, 8).toInstant().toEpochMilli(), 110)))
+        val match = MiMatch(gym.copy(timedFrom = null, timedTo = null), workout, MiMatchState.READY)
+        compose.setContent { KhonTheme { MiFitnessPreview(listOf(match), onDismiss = {}, onImport = {}) } }
+        compose.onNodeWithText("Khon · $day · 10:00:15 to 10:45").assertExists()
+        compose.onNodeWithText("Use times and import").assertIsDisplayed()
+        shot("recovery-file")
+    }
+
+    @Config(qualifiers = "w320dp-h560dp", fontScale = 1.6f)
+    @Test fun gymImportRequiresApprovalForTheSavedTimes() {
+        val start = time(10, 0, 15).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        io { dao.upsert(gym.copy(timedFrom = null, timedTo = null)) }
+        file("$header\ngym,$start,${stamp(10, 45)},10:08,110,,")
+        screen()
+        waitRow("Strength,")
+        tap(action)
+        waitText("Khon · $day · 10:00:15 to 10:45")
+        shot("recovery-file-large")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Cancel"))
+        shot("recovery-file-actions")
+        tap("Cancel")
+        assertNull(io { dao.session("g") }!!.timedFrom)
+        tap(action)
+        waitText("110 bpm")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Use times and import"))
+        tap("Use times and import")
+        waitText("Imported")
+        assertEquals(gym, io { dao.session("g") })
+    }
+
+    @Test fun lateFilePreviewDoesNotOpenOverWorkoutDetailsOrAfterDismissal() {
+        io { dao.upsert(gym) }
+        val release = CountDownLatch(1)
+        shadowOf(compose.activity.contentResolver).registerInputStreamSupplier(uri) {
+            check(release.await(10, TimeUnit.SECONDS))
+            csv().byteInputStream()
+        }
+        screen()
+        waitRow("Strength,")
+        tap(action)
+        try {
+            waitText("Reading file…")
+            row("Strength").performScrollTo().performClick()
+            waitText("Time range")
+        } finally {
+            release.countDown()
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Reading file…").fetchSemanticsNodes().isEmpty() }
+        absent("Import from Mi Fitness")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Import from Mi Fitness")
+        compose.onNodeWithText(action).assertIsEnabled()
+        tap(action)
+        waitText("Import from Mi Fitness")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Cancel"))
+        tap("Cancel")
+        assertNull(io { dao.sessionHr(gym.id) })
+    }
+
+    @Test fun approvedRecoverySurvivesOpeningAndClosingWorkoutDetails() {
+        io { dao.upsert(gym.copy(timedFrom = null, timedTo = null)) }
+        fake.hold()
+        fake.answer = { everyMinute(it, 132) }
+        screen()
+        waitRow("Strength,")
+        val find = "Find missing readings"
+        tap(find)
+        waitText("Use workout times")
+        tap("Use workout times")
+        compose.waitUntil(5_000) { compose.waitForIdle(); fake.reached.isCompleted }
+        waitText("Checking…")
+        row("Strength").performScrollTo().performClick()
+        waitText("Use this time range")
+        absent("Use workout times")
+        shot("sheet-during-recovery")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Use this time range")
+        compose.onNodeWithText(find).assertIsNotEnabled()
+        compose.onNodeWithText(action).assertIsNotEnabled()
+        assertEquals(1, fake.active)
+        shot("sheet-still-checking")
+        fake.release()
+        waitText("Saved readings for 1 workout")
+        waitRow("average 132")
+        row("Strength").performScrollTo().performClick()
+        waitText("132 bpm")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Checking…")
+        compose.onNodeWithText("Saved readings for 1 workout.").assertIsDisplayed()
+        compose.onNodeWithText(find).assertIsEnabled()
+        compose.onNodeWithText(action).assertIsEnabled()
+        assertEquals(listOf(HrRange(from, to)), fake.calls)
+        assertEquals(gym, io { dao.session(gym.id) })
+        shot("sheet-recovery-result")
+    }
+
+    @Test fun timedRecoveryShowsTheCountWithoutRequestingNewTimes() {
+        io { dao.upsert(gym) }
+        screen()
+        waitRow("Strength,")
+        tap("Find missing readings")
+        waitText("1 workout")
+        absent("Use workout times")
+        shot("recovery-timed")
+        tap("Check")
+        waitText("No readings found")
+        shot("recovery-empty")
+    }
+
+    @Test fun olderGymRowsRemainAfterRemovalAndHideInvalidReadings() {
         val old = day.minusDays(40)
         val start = old.atTime(9, 0).atZone(zone)
         val end = start.plusMinutes(45)
@@ -309,8 +466,11 @@ class MiFitnessImportTest {
         screen()
         waitRow("Strength,")
         waitRow("Old strength,")
+        waitRow(", Mi Fitness summary")
         assertTrue(row("Strength").fetchSemanticsNode().boundsInRoot.top < row("Old strength").fetchSemanticsNode().boundsInRoot.top)
-        for (name in listOf("ordinary", "stale", "removed", "invalid", "unfinished")) row(name).assertDoesNotExist()
+        row("unfinished").assertDoesNotExist()
+        for (name in listOf("ordinary", "stale", "removed", "invalid")) row(name).assertExists()
+        compose.onAllNodesWithContentDescription("Mi Fitness summary", substring = true).assertCountEquals(1)
         shot("older-list")
         row("Old strength").performClick()
         waitText("123 bpm")
@@ -319,9 +479,9 @@ class MiFitnessImportTest {
         tap("Remove")
         waitText("Remove heart rate?")
         tap("Remove")
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithContentDescription("Old strength,", substring = true).fetchSemanticsNodes().isEmpty()
-        }
+        row("Old strength").assertExists()
+        waitText("Removed")
+        absent("123 bpm")
         assertEquals(HrState.OFF, io { dao.sessionHr("old") }?.state)
         row("Strength").assertExists()
     }

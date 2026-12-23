@@ -16,10 +16,10 @@ What it does now:
 - Nine offline 3D stretch guides. Open a routine on Today to see the
   first movement. Drag to rotate the model or pinch to zoom. Tap Start
   when you are ready. The same guide appears in the stretch editor.
-- [Sync heart rate](SPEC.md#automatic-heart-rate-sync) for saved swims and gym
-  sessions on the phone. Khon can check Health Connect in the background
-  and read missing minutes from the visible Mi Fitness chart. You can also
-  [import a local file](SPEC.md#mi-fitness-files).
+- Check [heart rate](SPEC.md#heart-rate) from Health Connect or the band.
+  In Settings, open Heart rate data and choose Find missing readings
+  to check older gym workouts and swims. You can also
+  [import a local Mi Fitness file](SPEC.md#mi-fitness-files).
 - JSON export and import.
 - Check for update from Settings: downloads the latest release APK from
   this repo and installs it over the old build.

@@ -181,9 +181,9 @@ internal fun planMiFitness(
 ): MiPreview {
     val byId = saved.associateBy { it.sessionId }
     val owners = minuteOwners(saved)
+    val overlaps = overlappingWorkouts(sessions)
     val candidates = sessions.mapNotNull { session ->
-        val range = hrWindow(session, zone) ?: return@mapNotNull null
-        if (range.toMs > now || (session.finishedAt ?: return@mapNotNull null) > now) return@mapNotNull null
+        val range = recoveryRange(session, zone, now) ?: return@mapNotNull null
         val type = when {
             session.itemType == ItemType.PROGRAM -> "gym"
             session.itemType == ItemType.CARDIO && session.exerciseId in swimIds -> "swim"
@@ -193,7 +193,9 @@ internal fun planMiFitness(
     }
     val options = input.map { data ->
         candidates.filter { (session, range, type) ->
-            type == data.sport && data.toMs <= now && data.matches(workoutBounds(session, range))
+            type == data.sport && data.toMs <= now && data.matches(workoutBounds(session, range)) &&
+                (session.timedFrom != null ||
+                    (data.fromMs == range.fromMs / 1000 * 1000 && data.toMs == range.toMs / 1000 * 1000))
         }
     }
     val uses = options.flatten().groupingBy { it.first.id }.eachCount()
@@ -209,11 +211,13 @@ internal fun planMiFitness(
         val state = when {
             uses[session.id] != 1 -> MiMatchState.AMBIGUOUS
             old?.state == HrState.OFF -> MiMatchState.REMOVED
+            session.timedFrom == null && old != null -> MiMatchState.CONFLICT
             old != null && (old.fromMs != range.fromMs || old.toMs != range.toMs) -> MiMatchState.CONFLICT
-            points.isEmpty() && data.average == null -> MiMatchState.OUTSIDE
+            points.isEmpty() && (data.average == null || session.timedFrom == null) -> MiMatchState.OUTSIDE
             proposal == null || !proposal.fits(session, range) -> MiMatchState.CONFLICT
             proposal.claimedElsewhere(session.id, owners) -> MiMatchState.CONFLICT
             existing == proposal -> MiMatchState.ALREADY_SAVED
+            session.id in overlaps -> MiMatchState.AMBIGUOUS
             else -> MiMatchState.READY
         }
         MiMatch(session, proposal ?: kept, state, data.minutes.size - points.size)

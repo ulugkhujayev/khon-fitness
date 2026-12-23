@@ -46,6 +46,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -333,6 +335,75 @@ class MiFitnessImportTest {
         tap("Use times and import")
         waitText("Imported")
         assertEquals(gym, io { dao.session("g") })
+    }
+
+    @Test fun lateFilePreviewDoesNotOpenOverWorkoutDetailsOrAfterDismissal() {
+        io { dao.upsert(gym) }
+        val release = CountDownLatch(1)
+        shadowOf(compose.activity.contentResolver).registerInputStreamSupplier(uri) {
+            check(release.await(10, TimeUnit.SECONDS))
+            csv.byteInputStream()
+        }
+        screen()
+        waitRow("Strength,")
+        tap(action)
+        try {
+            waitText("Reading file…")
+            row("Strength").performScrollTo().performClick()
+            waitText("Time range")
+        } finally {
+            release.countDown()
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Reading file…").fetchSemanticsNodes().isEmpty() }
+        absent("Import from Mi Fitness")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Import from Mi Fitness")
+        compose.onNodeWithText(action).assertIsEnabled()
+        tap(action)
+        waitText("Import from Mi Fitness")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Cancel"))
+        tap("Cancel")
+        assertNull(io { dao.sessionHr(gym.id) })
+    }
+
+    @Test fun approvedRecoverySurvivesOpeningAndClosingWorkoutDetails() {
+        io { dao.upsert(gym.copy(timedFrom = null, timedTo = null)) }
+        fake.hold()
+        fake.answer = { everyMinute(it, 132) }
+        screen()
+        waitRow("Strength,")
+        val find = "Find missing readings"
+        tap(find)
+        waitText("Use workout times")
+        tap("Use workout times")
+        compose.waitUntil(5_000) { compose.waitForIdle(); fake.reached.isCompleted }
+        waitText("Checking…")
+        row("Strength").performScrollTo().performClick()
+        waitText("Use this time range")
+        absent("Use workout times")
+        shot("sheet-during-recovery")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Use this time range")
+        compose.onNodeWithText(find).assertIsNotEnabled()
+        compose.onNodeWithText(action).assertIsNotEnabled()
+        assertEquals(1, fake.active)
+        shot("sheet-still-checking")
+        fake.release()
+        waitText("Saved readings for 1 workout")
+        waitRow("average 132")
+        row("Strength").performScrollTo().performClick()
+        waitText("132 bpm")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        absent("Checking…")
+        compose.onNodeWithText("Saved readings for 1 workout.").assertIsDisplayed()
+        compose.onNodeWithText(find).assertIsEnabled()
+        compose.onNodeWithText(action).assertIsEnabled()
+        assertEquals(listOf(HrRange(from, to)), fake.calls)
+        assertEquals(gym, io { dao.session(gym.id) })
+        shot("sheet-recovery-result")
     }
 
     @Test fun timedRecoveryShowsTheCountWithoutRequestingNewTimes() {

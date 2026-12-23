@@ -130,7 +130,7 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
-            key(sheetNo) { HeartDataActions(vm.repo, heart, showRecovery) }
+            HeartDataActions(vm.repo, heart, showRecovery, workoutOpen = open != null)
             Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {
                 HealthIntro(

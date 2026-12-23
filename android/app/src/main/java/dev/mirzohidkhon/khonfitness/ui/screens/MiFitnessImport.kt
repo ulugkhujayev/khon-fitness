@@ -40,17 +40,18 @@ private const val STALE = "Preview expired. Choose the file again to check the c
 private const val SAVE_ERROR = "Could not save the readings. Choose the file again."
 
 @Composable
-internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecovery: Boolean) {
+internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecovery: Boolean, workoutOpen: Boolean) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
-    var picking by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<MiPreview?>(null) }
-    var plan by remember { mutableStateOf<HeartRecoveryPlan?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var recoveryFailed by remember { mutableStateOf(false) }
 
-    fun available() = !picking && !busy && preview == null && plan == null
+    var picking by rememberSaveable(workoutOpen) { mutableStateOf(false) }
+    var preview by remember(workoutOpen) { mutableStateOf<MiPreview?>(null) }
+    var plan by remember(workoutOpen) { mutableStateOf<HeartRecoveryPlan?>(null) }
+
+    fun available() = !workoutOpen && !picking && !busy && preview == null && plan == null
 
     fun checkHistory(approved: HeartRecoveryPlan?) {
         busy = true

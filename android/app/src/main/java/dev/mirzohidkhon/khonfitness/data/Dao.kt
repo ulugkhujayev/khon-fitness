@@ -441,26 +441,6 @@ interface KhonDao {
     @Query("SELECT * FROM session_hr WHERE miFitness IS NOT NULL AND state != 'off'")
     suspend fun miFitnessRows(): List<SessionHr>
 
-    @Transaction suspend fun pendingMiSync(
-        zone: ZoneId, now: Long, generation: Long, offsets: WorkoutOffsets?,
-    ): MiSyncWork = miSyncWork(sessionsOnce(), swimExerciseIds().toSet(), sessionHrOnce(), zone, now, generation) {
-        offsets?.minutes(it)
-    }
-
-    @Transaction suspend fun saveMiScan(
-        scan: MiScan, values: Map<Int, Int>, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
-        offsets: WorkoutOffsets?, allowed: () -> Boolean,
-    ): Int {
-        if (!allowed()) return 0
-        val request = scan.selected(values) ?: return 0
-        val current = pendingMiSync(zone(), clocks.wallMs(), generation(), offsets)
-        if (scan !in current.scans) return 0
-        val preview = previewMiFitness(listOf(request), scan.zone, clocks.wallMs(), scan.generation)
-        val match = preview.items.singleOrNull() ?: return 0
-        if (match.session != scan.session || match.state != MiMatchState.READY || match.omittedMinutes != 0) return 0
-        return if (importMiFitness(preview, zone, clocks, generation, allowed)) request.minutes.size else 0
-    }
-
     @Transaction suspend fun previewMiFitness(input: List<MiWorkout>, zone: ZoneId, now: Long, generation: Long): MiPreview {
         val sessions = sessionsOnce().filter { session ->
             val start = session.timedFrom ?: return@filter false
@@ -474,7 +454,7 @@ interface KhonDao {
     }
 
     @Transaction suspend fun importMiFitness(
-        preview: MiPreview, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long, allowed: () -> Boolean = { true },
+        preview: MiPreview, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
     ): Boolean {
         val now = clocks.wallMs()
         val current = previewMiFitness(preview.input, zone(), now, generation())
@@ -493,7 +473,7 @@ interface KhonDao {
             )
             row.copy(miFitness = item.workout)
         }
-        if (!allowed() || zone() != preview.zone || generation() != preview.generation) return false
+        if (zone() != preview.zone || generation() != preview.generation) return false
         upsertSessionHrs(rows)
         return true
     }

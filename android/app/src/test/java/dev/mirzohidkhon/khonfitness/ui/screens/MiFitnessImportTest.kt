@@ -157,17 +157,12 @@ class MiFitnessImportTest {
     }
     private fun absent(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-    @Test fun automaticSyncStartsOffAndCancelDoesNotLaunchAnything() {
+    @Test fun heartDataHasNoScreenControlSetupAndWaitsForAnExplicitFileChoice() {
         screen()
-        compose.onNodeWithText("Automatic sync").assertHasClickAction()
-        compose.onNodeWithText("Off").assertExists()
-        tap("Automatic sync")
-        waitText("Turn on")
-        shot("sync-off")
-        tap("Cancel")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Turn on").fetchSemanticsNodes().isEmpty() }
+        absent("Automatic sync")
+        absent("Accessibility")
         assertEquals(0, launches)
-        compose.onNodeWithText(action).assertIsEnabled()
+        compose.onNodeWithText(action).assertIsEnabled().assertHasClickAction()
     }
 
     @Test fun localPickerHandlesCancellationAndBadFilesWithoutHealthConnect() {

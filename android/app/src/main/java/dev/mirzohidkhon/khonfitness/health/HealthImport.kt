@@ -42,7 +42,6 @@ data class ImportDraft(
     val strength: Boolean = false,
     val records: List<BandRecord> = listOf(BandRecord(sourceId, start.toEpochMilli(), end.toEpochMilli(), modalityId)),
     val swimHeart: SwimHeart? = null,
-    val workoutOffset: ZoneOffset? = null,
 ) {
     val date: LocalDate get() = start.atZone(ZoneId.systemDefault()).toLocalDate()
     val seconds: Int get() = ChronoUnit.SECONDS.between(start, end).toInt()
@@ -134,33 +133,7 @@ object HealthImport {
             distanceM = null, avgHr = null, hrSamples = emptyList(), origins = listOf(rec.metadata.dataOrigin.packageName),
             laps = rec.laps.size.takeIf { it > 0 }, poolLength = lapLengths.takeIf { it.isNotEmpty() }?.sorted()?.let { it[it.size / 2].toInt() },
             strength = rec.exerciseType in strengthTypes,
-            workoutOffset = rec.startZoneOffset?.takeIf { it == rec.endZoneOffset },
         )
-    }
-
-    internal suspend fun originalOffset(context: Context, session: Session): ZoneOffset? = withContext(Dispatchers.IO) {
-        val ids = workoutRecordIds(session)
-        if (ids.isEmpty()) return@withContext null
-        val client = client(context)
-        val records = ids.map { id -> recordDraft(client.readRecord(ExerciseSessionRecord::class, id).record) }
-        matchingOffset(session, records)
-    }
-
-    internal fun workoutRecordIds(session: Session): List<String> {
-        val source = if (session.itemType == ItemType.PROGRAM) session.linkedIds else session.sourceId
-        val ids = source?.split(',', limit = 9) ?: return emptyList()
-        return ids.takeIf { it.size <= 8 && it.none(String::isBlank) && it.distinct().size == it.size }.orEmpty()
-    }
-
-    internal fun matchingOffset(session: Session, records: List<ImportDraft>): ZoneOffset? {
-        val ids = workoutRecordIds(session)
-        if (ids.isEmpty() || records.size != ids.size || records.map { it.sourceId }.toSet() != ids.toSet()) return null
-        val offset = records.first().workoutOffset ?: return null
-        if (records.any { it.workoutOffset != offset ||
-                if (session.itemType == ItemType.PROGRAM) !it.strength else it.modalityId != "swim" }) return null
-        val workout = mergeOverlaps(records).singleOrNull() ?: return null
-        if (workout.start.toEpochMilli() != session.timedFrom || workout.end.toEpochMilli() != session.timedTo) return null
-        return offset
     }
 
     suspend fun offered(
@@ -236,7 +209,6 @@ object HealthImport {
                 laps = base.laps ?: other.laps, poolLength = base.poolLength ?: other.poolLength,
                 origins = (o.origins + d.origins).distinct(), mergedIds = (o.mergedIds + d.mergedIds).distinct(),
                 records = (o.records + d.records).distinctBy { it.id },
-                workoutOffset = o.workoutOffset?.takeIf { it == d.workoutOffset },
             )
         }
         return out.sortedWith(compareByDescending<ImportDraft> { it.start }.thenByDescending { it.end }.thenBy { it.sourceId })

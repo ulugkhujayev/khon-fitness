@@ -39,7 +39,6 @@ import dev.mirzohidkhon.khonfitness.data.*
 import dev.mirzohidkhon.khonfitness.health.HcStatus
 import dev.mirzohidkhon.khonfitness.health.HealthHeartSource
 import dev.mirzohidkhon.khonfitness.health.HealthImport
-import dev.mirzohidkhon.khonfitness.sync.MiSyncState
 import dev.mirzohidkhon.khonfitness.ui.AppViewModel
 import dev.mirzohidkhon.khonfitness.ui.Icons
 import dev.mirzohidkhon.khonfitness.ui.components.*
@@ -91,13 +90,10 @@ fun HeartDataScreen(
         }
     }
 
-    val sync = (context.applicationContext as? KhonApp)?.miSync
-    val syncState = sync?.state?.collectAsStateWithLifecycle()?.value ?: MiSyncState()
     var status by remember { mutableStateOf(access.status()) }
     var granted by remember { mutableStateOf<Boolean?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     fun refreshAccess() {
-        sync?.refresh()
         status = access.status()
         refresh++
     }
@@ -123,8 +119,6 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
-            MiSyncSettings(syncState, status, onEnabled = { sync?.setEnabled(it) }, onRefresh = ::refreshAccess)
-            Spacer(Modifier.height(12.dp))
             key(sheetNo) { MiFitnessImport(vm.repo) }
             Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {

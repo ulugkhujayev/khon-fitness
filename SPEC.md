@@ -617,43 +617,11 @@ measured value shows only where the typed one is empty. No data is better
 than wrong data. An uncertain time gives no range. A thin read gives no
 workout summary.
 
-### Automatic heart rate sync
+### Saved heart rate readings
 
-Open Settings → Heart rate data → Automatic sync. Read the explanation
-and choose Turn on. In Android Accessibility, enable Khon Fitness heart
-rate sync. Return to Khon and allow Health Connect to read heart rate.
-Allow background checks if your phone offers them. Android controls these
-permissions. You can use either source on its own.
-
-Khon checks finished swims and gym sessions from the last 30 days when
-you save a workout or open the app. This includes workouts whose first
-week of automatic retries ended without readings. If you allow background
-access, Khon requests a local check every 30 minutes. Android sets the
-exact time. A background check never opens another app.
-
-When readings are missing and the phone is unlocked, Khon can open
-Mi Fitness from Khon or use Mi Fitness while it is on screen. It looks
-for the Heart rate tile, selects the workout date and taps the daily
-chart. The scan runs visibly. Leave Mi Fitness to stop it. Khon returns
-to its own screen after a successful visit that it started. It can check
-up to three workout periods per visit. It defers other checks and retries
-missing data on later visits.
-
-The reader supports the English daily chart with month/day/year dates.
-Before each tap or swipe, Khon checks the positions of Android windows.
-It stops if another window covers the path. It reads screen text only
-from Mi Fitness. The previous time and pulse must disappear before Khon
-can accept another pair. The new pair must stay together after the tap.
-Khon keeps a minute only if it falls entirely inside one workout.
-If the chart shows two different pulses for one minute, Khon skips that
-minute for the rest of the scan. It keeps the other verified readings.
-
-Khon saves the time zone offset when a workout starts. For imported
-workouts, Khon uses the original offset when available. For older entries,
-it can check a matching Mi Fitness reading or the original Health Connect
-record. This check uses existing exercise access while Khon is open.
-Khon skips chart readings if it cannot confirm the offset or if the
-clock changed that day. Health Connect can still supply timed readings.
+Khon checks Health Connect when you open the app or review a swim.
+It never opens Mi Fitness or taps its chart. Khon does not need
+Accessibility or background health access.
 
 Review and Heart rate data show Mi Fitness readings in a separate graph.
 Tap a point or drag across the graph to see its time and pulse. The graph
@@ -661,11 +629,8 @@ uses the workout's original clock and joins only consecutive minutes.
 A single reading shows its time and pulse on one line. Khon keeps earlier
 readings and never estimates missing values.
 
-Khon stores the matching readings on this phone. It sends no health data
-over the network. Mi Fitness controls its own cloud settings. Khon never
-changes them. Check the sync row for the latest result or lost access.
-To stop automatic sync, choose Turn off. This cancels scheduled checks
-and disconnects the chart reader. Saved readings stay in your history.
+Khon keeps your saved readings on this phone. It sends no health data
+over the network. Mi Fitness manages its own cloud settings.
 
 ### Mi Fitness files
 

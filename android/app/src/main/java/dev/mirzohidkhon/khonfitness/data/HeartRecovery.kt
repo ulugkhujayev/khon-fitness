@@ -25,12 +25,13 @@ internal fun recoveryRange(session: Session, zone: ZoneId, now: Long): HrRange? 
 
 internal fun overlappingWorkouts(sessions: List<Session>): Set<String> {
     val spans = sessions.mapNotNull { session ->
-        val timer = if (session.timedFrom != null && session.timedTo != null) {
-            HrRange(session.timedFrom, session.timedTo).takeIf { it.lengthMs in 1..MAX_READ_MS }
-        } else null
-        val range = timer ?: session.finishedAt?.let { end ->
-            HrRange(session.startedAt, end).takeIf { it.lengthMs in 1..MAX_READ_MS }
-        } ?: return@mapNotNull null
+        val range = when {
+            session.timedFrom != null && session.timedTo != null && session.timedFrom < session.timedTo ->
+                HrRange(session.timedFrom, session.timedTo)
+            session.finishedAt != null && session.startedAt < session.finishedAt ->
+                HrRange(session.startedAt, session.finishedAt)
+            else -> return@mapNotNull null
+        }
         session.id to range
     }.sortedBy { it.second.fromMs }
     val conflicts = mutableSetOf<String>()

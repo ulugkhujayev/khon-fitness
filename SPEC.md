@@ -645,6 +645,11 @@ readings, Khon saves them and any newly confirmed gym times together.
 If a workout changes during the check, Khon skips that workout. No
 readings means no change to its times.
 
+The check and file import skip both workouts if their times overlap.
+Khon checks the full timer span, even when a timer ran for more than a day
+or stopped before you saved the workout. One workout can start when
+another ends. Khon continues with the other workouts.
+
 ### Mi Fitness files
 
 Use Settings → Heart rate data → Import Mi Fitness file to add readings

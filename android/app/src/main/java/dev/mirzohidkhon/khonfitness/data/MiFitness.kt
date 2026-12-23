@@ -211,13 +211,13 @@ internal fun planMiFitness(
         val state = when {
             uses[session.id] != 1 -> MiMatchState.AMBIGUOUS
             old?.state == HrState.OFF -> MiMatchState.REMOVED
-            session.timedFrom == null && session.id in overlaps -> MiMatchState.AMBIGUOUS
             session.timedFrom == null && old != null -> MiMatchState.CONFLICT
             old != null && (old.fromMs != range.fromMs || old.toMs != range.toMs) -> MiMatchState.CONFLICT
             points.isEmpty() && (data.average == null || session.timedFrom == null) -> MiMatchState.OUTSIDE
             proposal == null || !proposal.fits(session, range) -> MiMatchState.CONFLICT
             proposal.claimedElsewhere(session.id, owners) -> MiMatchState.CONFLICT
             existing == proposal -> MiMatchState.ALREADY_SAVED
+            session.id in overlaps -> MiMatchState.AMBIGUOUS
             else -> MiMatchState.READY
         }
         MiMatch(session, proposal ?: kept, state, data.minutes.size - points.size)

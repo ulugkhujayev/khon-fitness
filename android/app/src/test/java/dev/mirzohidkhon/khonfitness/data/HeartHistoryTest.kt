@@ -263,6 +263,70 @@ class HeartHistoryTest {
     private fun stoppedTimer() = swim.copy(id = "pending", startedAt = start + MIN, finishedAt = null,
         timedFrom = start + MIN, timedTo = start + 6 * MIN, sourceId = null)
 
+    @Test fun timersPastOneDayProtectTheWholeSpanWithoutBlockingUnrelatedReads() = runBlocking {
+        val original = heart.previewRecovery()
+        val file = preview()
+        dao.upsert(stoppedTimer().copy(timedTo = start + MIN + DAY_MS + 1))
+        assertEquals(listOf(swim), heart.previewRecovery().workouts.map { it.session })
+        assertEquals(MiMatchState.AMBIGUOUS, preview().items.single().state)
+        assertFalse(repo.importMiFitness(file))
+        assertEquals(HeartRecoveryResult(1, 0, 1), heart.recoverHistory(original))
+        assertEquals(gym, dao.session(gym.id))
+        assertNull(dao.sessionHr(gym.id))
+        assertEquals(45, dao.sessionHr(swim.id)?.sampleCount)
+        assertTrue(fake.calls.all { it.lengthMs <= MAX_READ_MS })
+    }
+
+    @Test fun anyPositiveSpanBlocksAllIntersectionsButNeverTouchingEndpoints() {
+        val timer = stoppedTimer()
+        val other = gym.copy(id = "second", startedAt = stop, finishedAt = stop + 20 * MIN)
+        for (end in listOf(start + MIN + DAY_MS, start + MIN + DAY_MS + 1, Long.MAX_VALUE)) {
+            val timed = timer.copy(timedTo = end)
+            val saved = timer.copy(timedFrom = null, timedTo = null, finishedAt = end)
+            for (entry in listOf(timed, saved, timed.copy(finishedAt = end))) {
+                val all = listOf(gym, entry, other, swim)
+                assertEquals(setOf(gym.id, entry.id, other.id), overlappingWorkouts(all))
+                assertEquals(overlappingWorkouts(all), overlappingWorkouts(all.reversed()))
+            }
+        }
+        val adjacent = timer.copy(timedFrom = other.finishedAt, timedTo = Long.MAX_VALUE)
+        assertTrue(overlappingWorkouts(listOf(gym, other, adjacent)).isEmpty())
+        assertTrue(overlappingWorkouts(listOf(gym, timer.copy(timedTo = timer.timedFrom))).isEmpty())
+        assertTrue(overlappingWorkouts(listOf(gym, timer.copy(timedTo = start))).isEmpty())
+    }
+
+    @Test fun fileRecoverySkipsOnlyOverlappingWorkoutsEvenForConfirmedTimes() = runBlocking {
+        dao.upsert(gym.copy(timedFrom = start, timedTo = stop))
+        val records = "$one\nswim,${day}T08:00:00+05:00,${day}T08:45:00+05:00,08:02,119,,"
+        val approved = preview(records)
+        dao.upsert(stoppedTimer().copy(timedTo = start + 2 * DAY_MS))
+        assertFalse(repo.importMiFitness(approved))
+        val fresh = preview(records)
+        assertEquals(MiMatchState.AMBIGUOUS, fresh.items.single { it.session?.id == gym.id }.state)
+        assertEquals(MiMatchState.READY, fresh.items.single { it.session == swim }.state)
+        assertTrue(repo.importMiFitness(fresh))
+        assertNull(dao.sessionHr(gym.id))
+        assertEquals(1, dao.sessionHr(swim.id)?.miFitness?.minutes?.size)
+    }
+
+    @Test fun overlapCheckAgreesWithPairwiseComparisonsForMixedWorkouts() {
+        val random = kotlin.random.Random(47)
+        repeat(150) {
+            val sessions = List(30) { n ->
+                val from = start + random.nextLong(48) * 60 * MIN
+                val to = from + listOf(1L, MIN, 60 * MIN, DAY_MS, DAY_MS + 1, 2 * DAY_MS).random(random)
+                if (n % 3 == 0) gym.copy(id = "g$n", startedAt = from, finishedAt = to)
+                else swim.copy(id = "s$n", startedAt = from, finishedAt = to.takeIf { n % 3 == 1 },
+                    timedFrom = from, timedTo = to)
+            }
+            fun end(s: Session) = s.timedTo ?: requireNotNull(s.finishedAt)
+            val expected = sessions.filter { a ->
+                sessions.any { b -> a.id != b.id && a.startedAt < end(b) && b.startedAt < end(a) }
+            }.map { it.id }.toSet()
+            assertEquals(expected, overlappingWorkouts(sessions))
+        }
+    }
+
     @Test fun aStoppedTimerBlocksAnOverlappingWorkoutBeforeSave() = runBlocking {
         dao.upsert(stoppedTimer())
         assertEquals(listOf(swim), heart.previewRecovery().workouts.map { it.session })

@@ -2,6 +2,7 @@ package dev.mirzohidkhon.khonfitness.data
 
 import java.time.ZoneId
 
+@ConsistentCopyVisibility
 data class HeartRecoveryWorkout internal constructor(
     val session: Session,
     val range: HrRange,
@@ -24,7 +25,10 @@ internal fun recoveryRange(session: Session, zone: ZoneId, now: Long): HrRange? 
 
 internal fun overlappingWorkouts(sessions: List<Session>): Set<String> {
     val spans = sessions.mapNotNull { session ->
-        val range = storedHrRange(session) ?: session.finishedAt?.let { end ->
+        val timer = if (session.timedFrom != null && session.timedTo != null) {
+            HrRange(session.timedFrom, session.timedTo).takeIf { it.lengthMs in 1..MAX_READ_MS }
+        } else null
+        val range = timer ?: session.finishedAt?.let { end ->
             HrRange(session.startedAt, end).takeIf { it.lengthMs in 1..MAX_READ_MS }
         } ?: return@mapNotNull null
         session.id to range

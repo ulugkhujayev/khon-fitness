@@ -260,6 +260,61 @@ class HeartHistoryTest {
         assertTrue(dao.sessionHrOnce().isEmpty())
     }
 
+    private fun stoppedTimer() = swim.copy(id = "pending", startedAt = start + MIN, finishedAt = null,
+        timedFrom = start + MIN, timedTo = start + 6 * MIN, sourceId = null)
+
+    @Test fun aStoppedTimerBlocksAnOverlappingWorkoutBeforeSave() = runBlocking {
+        dao.upsert(stoppedTimer())
+        assertEquals(listOf(swim), heart.previewRecovery().workouts.map { it.session })
+        assertEquals(MiMatchState.AMBIGUOUS, preview().items.single().state)
+    }
+
+    @Test fun aTimerThatStopsAfterApprovalBlocksBothWrites() = runBlocking {
+        val file = preview()
+        val plan = heart.previewRecovery()
+        dao.upsert(stoppedTimer())
+        assertFalse(repo.importMiFitness(file))
+        assertEquals(HeartRecoveryResult(1, 0, 1), heart.recoverHistory(plan))
+        assertNull(dao.sessionHr(gym.id))
+        assertEquals(gym, dao.session(gym.id))
+    }
+
+    @Test fun theProviderTailDoesNotOverlapTheNextWorkout() = runBlocking {
+        val adjacent = swim.copy(timedTo = start, finishedAt = start + MIN, sourceId = null)
+        dao.upsert(adjacent)
+        assertEquals(listOf(gym, adjacent), heart.previewRecovery().workouts.map { it.session })
+        assertEquals(MiMatchState.READY, preview().items.single().state)
+        dao.upsert(adjacent.copy(timedTo = start + 1))
+        assertTrue(heart.previewRecovery().workouts.isEmpty())
+        assertEquals(MiMatchState.AMBIGUOUS, preview().items.single().state)
+    }
+
+    @Test fun failedProviderReadsRequireUsableBandDataForThisSession() = runBlocking {
+        val own = HeartPoint(start + MIN, 140)
+        dao.recordBandHr(gym.id, own.timeMs, own.bpm)
+        dao.recordBandHr("other", swim.startedAt, 125)
+        fake.answer = { range ->
+            val sample = if (range.fromMs == start) own else HeartPoint(swim.startedAt, 125)
+            throw HealthReadFailed(listOf(HeartRecord(BAND_ORIGIN, listOf(sample))), SecurityException())
+        }
+        assertEquals(HeartRecoveryResult(1, 1, 0), heart.recoverHistory(heart.previewRecovery()))
+        assertEquals(1, dao.sessionHr(gym.id)?.sampleCount)
+        assertNull(dao.sessionHr(swim.id))
+    }
+
+    @Test fun emptyAndFailedReadsRecheckTheApprovedSessionsOnlyOnce() = runBlocking {
+        val plan = heart.previewRecovery()
+        fake.answer = { range ->
+            if (range.fromMs == start) throw SecurityException()
+            emptyList()
+        }
+        dao.upsert(swim.copy(finishedAt = swim.finishedAt!! + MIN))
+        assertEquals(HeartRecoveryResult(0, 1, 1), heart.recoverHistory(plan))
+        dao.upsert(gym.copy(finishedAt = stop + MIN))
+        assertEquals(HeartRecoveryResult(0, 0, 2), heart.recoverHistory(plan))
+        assertTrue(dao.sessionHrOnce().isEmpty())
+    }
+
     @Test fun providerAndFileImportsRollBackNewTimesOnDatabaseFailure() = runBlocking {
         val both = preview("$one\nswim,${day}T08:00:00+05:00,${day}T08:45:00+05:00,08:02,119,,")
         assertTrue(both.items.all { it.state == MiMatchState.READY })

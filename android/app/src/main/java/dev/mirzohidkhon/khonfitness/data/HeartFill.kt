@@ -123,26 +123,29 @@ class HeartFill(
 
     suspend fun recoverHistory(plan: HeartRecoveryPlan): HeartRecoveryResult {
         val rows = mutableListOf<SessionHr>()
-        var failed = 0
+        val failed = mutableSetOf<String>()
         for (workout in plan.workouts) {
             currentCoroutineContext().ensureActive()
             if (plan.generation != generation() || plan.zone != zone()) {
-                return HeartRecoveryResult(0, failed, plan.workouts.size - failed)
+                return HeartRecoveryResult(0, 0, plan.workouts.size)
             }
+            var bandOnly = false
             val records = try {
                 importSource.records(workout.range)
             } catch (e: HealthReadFailed) {
+                bandOnly = true
                 e.band
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
-                failed++
+                failed += workout.session.id
                 continue
             }
-            dao.historyReading(workout, records, clocks.wallMs())?.let(rows::add)
+            val row = dao.historyReading(workout, records, clocks.wallMs())
+            if (row != null) rows += row
+            else if (bandOnly) failed += workout.session.id
         }
         currentCoroutineContext().ensureActive()
-        val saved = if (rows.isEmpty()) 0 else dao.commitRecovery(plan, rows, zone, clocks, generation)
-        return HeartRecoveryResult(saved, failed, rows.size - saved)
+        return dao.commitRecovery(plan, rows, failed, zone, clocks, generation)
     }
 
     private suspend fun readRecords(range: HrRange): List<HeartRecord> {

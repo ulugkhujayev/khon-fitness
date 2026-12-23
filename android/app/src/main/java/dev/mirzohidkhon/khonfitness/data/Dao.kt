@@ -442,18 +442,25 @@ interface KhonDao {
         recoveryPlan(sessionsOnce(), sessionHrOnce(), swimExerciseIds().toSet(), zone, now, generation)
 
     @Transaction suspend fun commitRecovery(
-        plan: HeartRecoveryPlan, rows: List<SessionHr>, zone: () -> ZoneId, clocks: Clocks, generation: () -> Long,
-    ): Int {
-        if (plan.generation != generation() || plan.zone != zone()) return 0
-        val approved = plan.workouts.associateBy { it.session.id }
+        plan: HeartRecoveryPlan, rows: List<SessionHr>, failed: Set<String>, zone: () -> ZoneId, clocks: Clocks,
+        generation: () -> Long,
+    ): HeartRecoveryResult {
+        val stale = HeartRecoveryResult(0, 0, plan.workouts.size)
+        if (plan.generation != generation() || plan.zone != zone()) return stale
         val current = previewRecovery(zone(), clocks.wallMs(), generation()).workouts.associateBy { it.session.id }
+        val approved = plan.workouts.filter { current[it.session.id] == it }.associateBy { it.session.id }
         val accepted = rows.filter { row ->
             val work = approved[row.sessionId] ?: return@filter false
-            current[row.sessionId] == work && work.range == HrRange(row.fromMs, row.toMs) &&
+            work.range == HrRange(row.fromMs, row.toMs) &&
                 row.sampleCount > 0 && row.samples.isNotEmpty() && validFileHr(row) &&
                 row.miFitness == work.previous?.miFitness && row.earlier == work.previous?.earlier
         }
-        if (accepted.isEmpty() || plan.generation != generation() || plan.zone != zone()) return 0
+        if (plan.generation != generation() || plan.zone != zone()) return stale
+        val rejected = rows.count { it.sessionId in approved } - accepted.size
+        val result = HeartRecoveryResult(
+            accepted.size, failed.count { it in approved } + rejected, plan.workouts.size - approved.size,
+        )
+        if (accepted.isEmpty()) return result
         for (row in accepted) {
             if (approved.getValue(row.sessionId).session.timedFrom == null) {
                 check(setSessionRangeIfNone(row.sessionId, row.fromMs, row.toMs) == 1)
@@ -461,7 +468,7 @@ interface KhonDao {
         }
         upsertSessionHrs(accepted)
         check(plan.generation == generation() && plan.zone == zone())
-        return accepted.size
+        return result
     }
 
     @Query("SELECT * FROM session_hr WHERE miFitness IS NOT NULL AND state != 'off'")

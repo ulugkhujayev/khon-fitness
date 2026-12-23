@@ -124,6 +124,92 @@ class OlderWorkoutsTest {
         assertNull(runBlocking { dao.sessionHr(old.id) })
     }
 
+    @Test fun allowTapAfterAnExternalGrantShowsConfirmationWithoutPromptingOrReading() {
+        screen(old, recent)
+        selectOlder()
+        access = { HistoryAccess.GRANTED }
+        tap("Allow older readings")
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        compose.onNodeWithText("Use workout times").assertIsDisplayed()
+        compose.onNodeWithText("1 workout").assertIsDisplayed()
+        noRead()
+        tap("Use workout times")
+        waitText("Saved readings for 1 workout.")
+        assertEquals(listOf(HrRange(old.startedAt, old.finishedAt!!)), older.calls)
+        assertTrue(ordinary.calls.isEmpty())
+    }
+
+    @Test fun allowTapAfterLossOfAccessLeavesOrdinaryRecoveryAvailable() {
+        screen(old)
+        selectOlder()
+        access = { HistoryAccess.UNAVAILABLE }
+        tap("Allow older readings")
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        compose.onNodeWithText("No access to older readings.").assertIsDisplayed()
+        compose.onNodeWithText("Allow older readings").assertIsNotEnabled()
+        noRead()
+        tap("Cancel")
+        tap("Find missing readings")
+        waitText("1 workout")
+        tap("Use workout times")
+        waitText("No readings found")
+        assertEquals(1, ordinary.calls.size)
+    }
+
+    private fun holdAllowTap(): CompletableDeferred<HistoryAccess> {
+        val delayed = CompletableDeferred<HistoryAccess>()
+        var lookups = 0
+        access = {
+            lookups++
+            withContext(NonCancellable) { delayed.await() }
+        }
+        compose.onNodeWithText("Allow older readings").performSemanticsAction(SemanticsActions.OnClick) { click ->
+            click()
+            click()
+        }
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        assertEquals(1, lookups)
+        compose.onNodeWithText("Allow older readings").assertIsNotEnabled()
+        return delayed
+    }
+
+    @Test fun delayedAllowTapLaunchesOnlyOnceWhileTheSameSheetIsActive() {
+        screen(old)
+        selectOlder()
+        val delayed = holdAllowTap()
+        delayed.complete(HistoryAccess.REQUESTABLE)
+        compose.waitForIdle()
+        assertEquals(1, requests.size)
+        noRead()
+    }
+
+    @Test fun delayedAllowTapCannotLaunchAfterDismissalOrPause() {
+        screen(old)
+        selectOlder()
+        val dismissed = holdAllowTap()
+        tap("Cancel")
+        access = { HistoryAccess.REQUESTABLE }
+        tap("Find missing readings")
+        selectOlder()
+        dismissed.complete(HistoryAccess.REQUESTABLE)
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        val paused = holdAllowTap()
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.STARTED)
+        access = { HistoryAccess.GRANTED }
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        waitText("Use workout times")
+        paused.complete(HistoryAccess.REQUESTABLE)
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        compose.onNodeWithText("Use workout times").assertIsDisplayed()
+        noRead()
+    }
+
     @Test fun onlySeparateConfirmationReadsTheOriginalSubsetAfterGrant() {
         screen(old, recent)
         selectOlder()

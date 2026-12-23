@@ -36,6 +36,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -223,6 +224,30 @@ private fun RecoverySheet(
             if (current?.pending == true && check === current) check = HistoryCheck()
         }
     }
+    val promptScope = key(current) { rememberCoroutineScope() }
+    fun requestAccess(target: HistoryCheck) {
+        target.pending = true
+        target.error = null
+        promptScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val live = history.access()
+                ensureActive()
+                if (check !== target || lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
+                target.access = live
+                target.pending = live == HistoryAccess.REQUESTABLE
+                when (live) {
+                    HistoryAccess.GRANTED -> Unit
+                    HistoryAccess.UNAVAILABLE -> target.error = "No access to older readings."
+                    HistoryAccess.REQUESTABLE -> launcher.launch(HealthHistorySource.permissions)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                target.pending = false
+                target.error = "Could not request access."
+            }
+        }
+    }
     val access = current?.access
     val showingOlder = olderOnly
     val selected = if (showingOlder) older else plan
@@ -273,20 +298,11 @@ private fun RecoverySheet(
                     onConfirm(plan, false)
                     return@PrimaryButton
                 }
-                if (current == null || check !== current || current.pending) return@PrimaryButton
+                if (current == null || check !== current || current.pending || current.access != access) return@PrimaryButton
                 if (access == HistoryAccess.GRANTED) {
                     onConfirm(older, true)
                 } else if (access == HistoryAccess.REQUESTABLE) {
-                    current.pending = true
-                    current.error = null
-                    try {
-                        launcher.launch(HealthHistorySource.permissions)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        current.pending = false
-                        current.error = "Could not request access."
-                    }
+                    requestAccess(current)
                 }
             }
             TextButton("Cancel", color = K.Muted, onClick = ::dismiss)

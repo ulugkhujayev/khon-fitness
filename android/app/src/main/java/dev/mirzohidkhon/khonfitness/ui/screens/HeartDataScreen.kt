@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -78,16 +79,26 @@ fun HeartDataScreen(
 ) {
     val context = LocalContext.current
     val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val exercises by vm.exercises.collectAsStateWithLifecycle()
     val rows by vm.allSessionHr.collectAsStateWithLifecycle()
     val intervals by vm.allIntervalLogs.collectAsStateWithLifecycle()
     val today = rememberToday(clock)
     val zone = clock.zone
     val byId = remember(rows) { rows.associateBy { it.sessionId } }
-    val list = remember(sessions, today, byId, zone) {
-        hrDataSessions(sessions, today) { session ->
+    val swimIds = remember(exercises) {
+        exercises.filter { it.kind == Kind.CARDIO && it.modalityId == "swim" }.mapTo(mutableSetOf()) { it.id }
+    }
+    val list = remember(sessions, today, byId, zone, swimIds) {
+        hrDataSessions(sessions, today, swimIds) { session ->
             val row = byId[session.id]
             row?.miFitness != null && miFitnessOf(session, hrFacts(session, row, zone)) != null
         }
+    }
+
+    val showRecovery = list.any { it.isGymOrSwim(swimIds) }
+    fun dateLabel(s: Session): String {
+        val date = s.date.toDate()
+        return if (date.year == today.year) date.format(shortDate) else targetDate(date, today)
     }
 
     var status by remember { mutableStateOf(access.status()) }
@@ -119,7 +130,7 @@ fun HeartDataScreen(
         val scroll = rememberScrollState()
         EditorTopBar("Settings", "Heart rate data", scrollPx = { scroll.value }, onBack = { nav.popBackStack() })
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp, 8.dp, 16.dp, 32.dp)) {
-            key(sheetNo) { MiFitnessImport(vm.repo) }
+            key(sheetNo) { HeartDataActions(vm.repo, heart, showRecovery) }
             Spacer(Modifier.height(20.dp))
             if (status != HcStatus.AVAILABLE || granted == false) {
                 HealthIntro(
@@ -136,7 +147,7 @@ fun HeartDataScreen(
                 if (list.isEmpty()) EmptyLine("No sessions in the last 30 days")
                 list.forEachIndexed { i, s ->
                     val facts = hrFacts(s, byId[s.id], zone)
-                    HeartRow(sessionName(s), s.date.toDate().format(shortDate), hrStateText(s, facts), hrStateSpoken(s, facts), divider = i > 0) { openSheet(s.id) }
+                    HeartRow(sessionName(s), dateLabel(s), hrStateText(s, facts), hrStateSpoken(s, facts), divider = i > 0) { openSheet(s.id) }
                 }
             }
         }
@@ -154,11 +165,11 @@ fun HeartDataScreen(
         }
         return
     }
-    key(sheetNo) { HeartSheet(vm, heart, shown, byId[id], intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
+    key(sheetNo) { HeartSheet(vm, heart, shown, dateLabel(shown), byId[id], intervals.filter { it.sessionId == id }, zone, onRemove = { confirmRemove = true }, onClose = ::close) }
 }
 
 @Composable
-private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: SessionHr?, rounds: List<IntervalLog>, zone: ZoneId, onRemove: () -> Unit, onClose: () -> Unit) {
+private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, date: String, row: SessionHr?, rounds: List<IntervalLog>, zone: ZoneId, onRemove: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val id = s.id
     val range = hrWindow(s, zone)
@@ -173,7 +184,7 @@ private fun HeartSheet(vm: AppViewModel, heart: HeartFill, s: Session, row: Sess
     }
     Sheet(sessionName(s), onClose) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(s.date.toDate().format(shortDate), style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
+            Text(date, style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(bottom = 12.dp))
             val graph = sheet.miFitness?.takeIf { it.minutes.size > 1 }
             val chartHasRange = graph != null && range != null &&
                 clockRange(graph.fromMs, graph.toMs, ZoneOffset.ofTotalSeconds(graph.offsetMinutes * 60)) ==
@@ -268,12 +279,16 @@ private fun HeartRow(name: String, date: String, state: String, spoken: String, 
                 .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val stacked = LocalDensity.current.fontScale >= 1.5f
+            val label = labelsKeptWithNumbers(state)
+            val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR)
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
                 Text(date, style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(top = 2.dp))
+                if (stacked) Text(label, style = style, color = K.Muted)
             }
-            Text(labelsKeptWithNumbers(state), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR), color = K.Muted,
-                textAlign = TextAlign.End, modifier = Modifier.padding(start = 8.dp).widthIn(max = 136.dp))
+            if (!stacked) Text(label, style = style, color = K.Muted, textAlign = TextAlign.End,
+                modifier = Modifier.padding(start = 8.dp).widthIn(max = 136.dp))
             Chevron()
         }
     }

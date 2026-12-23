@@ -181,7 +181,9 @@ class HeartDataScreenTest {
         val arms = gym("notread", "Arms", today.minusDays(5))
         val back = gym("stale", "Back", today.minusDays(6))
         val chest = gym("norange", "Chest", today.minusDays(7), minutes = 9, ranged = false)
-        val old = gym("old", "Old", today.minusDays(31))
+        val old = run.copy(id = "old", exerciseName = "Old", date = today.minusDays(31).iso(),
+            startedAt = t(7, 0, today.minusDays(31)), finishedAt = t(7, 31, today.minusDays(31)),
+            timedFrom = t(7, 0, today.minusDays(31)), timedTo = t(7, 30, today.minusDays(31)))
         val open = gym("open", "Open", today).copy(finishedAt = null)
         io {
             listOf(push, run, pull, legs, arms, back, chest, old, open).forEach { dao.upsert(it) }
@@ -204,6 +206,121 @@ class HeartDataScreenTest {
         compose.onNodeWithText("No readings", useUnmergedTree = true).assertExists()
         assertTrue(said("Old,").isEmpty()); assertTrue(said("Open,").isEmpty())
         compose.onNodeWithText("avg\u00A0128 · max\u00A0164", useUnmergedTree = true).assertExists()
+    }
+
+    private val find = "Find missing readings"
+
+    @Test fun historyUsesTheExerciseKindAndModalityAndShowsEarlierYears() {
+        val day = today.minusYears(2)
+        val old = gym("gym", "Pull", day)
+        val swim = Session("pool", day.iso(), t(7, 0, day), t(7, 30, day), ItemType.CARDIO,
+            exerciseId = "pool", exerciseName = "Laps", timedFrom = t(7, 0, day), timedTo = t(7, 30, day))
+        io {
+            dao.upsert(Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim"))
+            dao.upsert(Exercise("wrong", "Wrong", Kind.STRENGTH, modalityId = "swim"))
+            dao.upsertSessions(listOf(old, swim, swim.copy(id = "wrong", exerciseId = "wrong", exerciseName = "Swim"),
+                swim.copy(id = "future", date = today.plusDays(1).iso(), exerciseName = "Future"),
+                old.copy(id = "open", finishedAt = null, programName = "Open")))
+        }
+        screen()
+        waitSaid("Laps,")
+        val year = day.year.toString()
+        assertTrue(said("Pull,").single().boundsInRoot.top < said("Laps,").single().boundsInRoot.top)
+        assertEquals(2, said(year).size)
+        for (name in listOf("Swim", "Future", "Open")) assertTrue(said("$name,").isEmpty())
+        openSheet("Laps")
+        shows(year)
+    }
+
+    @Test fun approvalAppliesOnceAndNeverReplaysOnResumeOrReentry() {
+        val old = gym("old", "Pull", today.minusYears(1), ranged = false)
+        io { dao.upsert(old) }
+        fake.answer = { everyMinute(it) }
+        screen()
+        waitSaid("Pull,")
+        click(find)
+        shows("18:02 to 19:14")
+        shows("1 workout")
+        click("Cancel")
+        gone("Use workout times")
+        assertTrue(fake.calls.isEmpty())
+        assertNull(io2 { dao.session(old.id) }!!.timedFrom)
+        click(find)
+        shows("Use workout times")
+        val submit = compose.onNodeWithText("Use workout times").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!
+        fake.hold()
+        compose.runOnIdle { submit(); submit() }
+        reached()
+        shows("Checking…")
+        assertTrue(disabled(find))
+        assertTrue(disabled("Import Mi Fitness file"))
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        fake.release()
+        shows("Saved readings for 1 workout")
+        gone("Checking…")
+        screen()
+        waitSaid("average 130")
+        assertEquals(listOf(HrRange(old.startedAt, old.finishedAt!!)), fake.calls)
+        click(find)
+        shows("No workouts to check")
+    }
+
+    @Test fun rotationCancelsTheCheckAndNeverRestoresApproval() {
+        val old = gym("old", "Pull", today.minusYears(1), ranged = false)
+        io { dao.upsert(old) }
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restore.setContent { KhonTheme { HeartDataScreen(vm, rememberNavController(), fill, access) } }
+        waitSaid("Pull,")
+        click(find)
+        shows("Use workout times")
+        restore.emulateSavedInstanceStateRestore()
+        gone("Use workout times")
+        assertTrue(fake.calls.isEmpty())
+        fake.hold()
+        fake.answer = { everyMinute(it) }
+        click(find)
+        shows("Use workout times")
+        click("Use workout times")
+        reached()
+        restore.emulateSavedInstanceStateRestore()
+        compose.waitUntil(5_000) { fake.active == 0 }
+        fake.release()
+        gone("Checking…")
+        assertTrue(!disabled(find))
+        assertEquals(1, fake.calls.size)
+        assertNull(io2 { dao.session(old.id) }!!.timedFrom)
+        assertNull(io2 { dao.sessionHr(old.id) })
+    }
+
+    @Test fun timedSwimDistinguishesNoReadingsFailureAndChangedWorkout() {
+        val day = today.minusDays(50)
+        val swim = Session("pool", day.iso(), t(7, 0, day), t(7, 30, day), ItemType.CARDIO,
+            exerciseId = "pool", exerciseName = "Laps", timedFrom = t(7, 0, day), timedTo = t(7, 30, day))
+        io {
+            dao.upsert(Exercise("pool", "Pool", Kind.CARDIO, modalityId = "swim"))
+            dao.upsert(swim)
+        }
+        screen()
+        waitSaid("Laps,")
+        click(find)
+        shows("1 workout")
+        click("Check")
+        shows("No readings found")
+        fake.answer = { error("unavailable") }
+        click(find)
+        shows("1 workout")
+        click("Check")
+        shows("Could not check 1 workout")
+        click(find)
+        shows("1 workout")
+        fake.answer = { everyMinute(it) }
+        io { dao.upsert(swim.copy(timedTo = swim.timedTo!! - 60_000)) }
+        click("Check")
+        shows("1 workout changed")
+        gone("Checking…")
     }
 
     @Test fun `earlier readings expand separately and disappear when the range changes or the row is removed`() {

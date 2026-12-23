@@ -23,13 +23,19 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.mirzohidkhon.khonfitness.data.*
+import dev.mirzohidkhon.khonfitness.health.HealthHistorySource
 import dev.mirzohidkhon.khonfitness.ui.Icons
 import dev.mirzohidkhon.khonfitness.ui.components.*
 import dev.mirzohidkhon.khonfitness.ui.theme.K
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -40,7 +46,16 @@ private const val STALE = "Preview expired. Choose the file again to check the c
 private const val SAVE_ERROR = "Could not save the readings. Choose the file again."
 
 @Composable
-internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecovery: Boolean, workoutOpen: Boolean) {
+private fun rememberHistorySource(): OlderHeartSource {
+    val context = LocalContext.current.applicationContext
+    return remember(context) { HealthHistorySource(context) }
+}
+
+@Composable
+internal fun HeartDataActions(
+    repo: KhonRepository, heart: HeartFill, showRecovery: Boolean, workoutOpen: Boolean,
+    history: OlderHeartSource = rememberHistorySource(),
+) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -53,7 +68,7 @@ internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecove
 
     fun available() = !workoutOpen && !picking && !busy && preview == null && plan == null
 
-    fun checkHistory(approved: HeartRecoveryPlan?) {
+    fun checkHistory(approved: HeartRecoveryPlan?, olderOnly: Boolean = false) {
         busy = true
         recoveryFailed = false
         message = "Checking…"
@@ -64,7 +79,9 @@ internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecove
                     plan = next.takeIf { it.workouts.isNotEmpty() }
                     message = if (plan == null) "No workouts to check" else null
                 } else {
-                    val result = withContext(Dispatchers.IO) { heart.recoverHistory(approved) }
+                    val result = withContext(Dispatchers.IO) {
+                        if (olderOnly) heart.recoverOlder(approved, history) else heart.recoverHistory(approved)
+                    }
                     recoveryFailed = result.failed > 0
                     message = result.feedback()
                 }
@@ -135,10 +152,10 @@ internal fun HeartDataActions(repo: KhonRepository, heart: HeartFill, showRecove
     }
 
     plan?.let { pending ->
-        RecoverySheet(pending, onDismiss = { if (plan === pending) plan = null }) {
+        RecoverySheet(pending, history, onDismiss = { if (plan === pending) plan = null }) { approved, olderOnly ->
             if (plan !== pending || busy) return@RecoverySheet
             plan = null
-            checkHistory(pending)
+            checkHistory(approved, olderOnly)
         }
     }
     val current = preview ?: return
@@ -171,15 +188,71 @@ private fun HeartRecoveryResult.feedback() = buildList {
     if (changed > 0) add("${workoutCount(changed)} changed.")
 }.joinToString(" ").ifEmpty { "No readings found" }
 
+private class HistoryCheck {
+    var access by mutableStateOf<HistoryAccess?>(null)
+    var pending by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
 @Composable
-private fun RecoverySheet(plan: HeartRecoveryPlan, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val proposed = remember(plan) { plan.workouts.filter { it.session.timedFrom == null } }
-    Sheet(FIND_READINGS, onDismiss) {
+private fun RecoverySheet(
+    plan: HeartRecoveryPlan, history: OlderHeartSource, onDismiss: () -> Unit,
+    onConfirm: (HeartRecoveryPlan, Boolean) -> Unit,
+) = key(plan) {
+    val older = remember { plan.olderOnly() }
+    var olderOnly by remember { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var check by remember(history) {
+        mutableStateOf(if (lifecycle.currentState == Lifecycle.State.RESUMED) HistoryCheck() else null)
+    }
+    LifecycleResumeEffect(history) {
+        if (check == null) check = HistoryCheck()
+        onPauseOrDispose { check = null }
+    }
+    val current = check
+    if (current != null && older.workouts.isNotEmpty()) {
+        LaunchedEffect(current) {
+            val live = history.access()
+            ensureActive()
+            current.access = live
+            if (olderOnly && live != HistoryAccess.GRANTED) current.error = "No access to older readings."
+        }
+    }
+    val launcher = key(current) {
+        rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+            if (current?.pending == true && check === current) check = HistoryCheck()
+        }
+    }
+    val access = current?.access
+    val showingOlder = olderOnly
+    val selected = if (showingOlder) older else plan
+    val proposed = remember(selected) { selected.workouts.filter { it.session.timedFrom == null } }
+    val available = access == HistoryAccess.REQUESTABLE || access == HistoryAccess.GRANTED
+    val grantNeeded = showingOlder && access != HistoryAccess.GRANTED
+    val title = when {
+        grantNeeded -> "Allow older readings"
+        proposed.isEmpty() -> "Check"
+        else -> "Use workout times"
+    }
+    fun dismiss() {
+        check = null
+        onDismiss()
+    }
+    Sheet(FIND_READINGS, ::dismiss) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    Text("Khon checks Health Connect and saved band readings.", style = MaterialTheme.typography.bodyMedium, color = K.Muted)
-                    Text(workoutCount(plan.workouts.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                    val explanation = if (showingOlder) "This check reads only heart rate from Health Connect."
+                        else "Khon checks Health Connect and saved band readings."
+                    Text(explanation, style = MaterialTheme.typography.bodyMedium, color = K.Muted)
+                    if (grantNeeded) {
+                        Text("Android also extends access to other health data you already share until you revoke it.",
+                            style = MaterialTheme.typography.bodyMedium, color = K.Muted, modifier = Modifier.padding(top = 8.dp))
+                    }
+                    Text(workoutCount(selected.workouts.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                    if (!showingOlder && available) {
+                        TextButton("Older workouts") { if (check === current) olderOnly = true }
+                    }
                 }
                 items(proposed) { workout ->
                     Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -191,8 +264,32 @@ private fun RecoverySheet(plan: HeartRecoveryPlan, onDismiss: () -> Unit, onConf
                 }
             }
             Spacer(Modifier.height(16.dp))
-            PrimaryButton(if (proposed.isEmpty()) "Check" else "Use workout times", onClick = onConfirm)
-            TextButton("Cancel", color = K.Muted, onClick = onDismiss)
+            current?.error?.let {
+                GroupFooter(it, Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, error = true)
+            }
+            PrimaryButton(title, enabled = !showingOlder || available && current?.pending == false) {
+                if (showingOlder != olderOnly) return@PrimaryButton
+                if (!showingOlder) {
+                    onConfirm(plan, false)
+                    return@PrimaryButton
+                }
+                if (current == null || check !== current || current.pending) return@PrimaryButton
+                if (access == HistoryAccess.GRANTED) {
+                    onConfirm(older, true)
+                } else if (access == HistoryAccess.REQUESTABLE) {
+                    current.pending = true
+                    current.error = null
+                    try {
+                        launcher.launch(HealthHistorySource.permissions)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        current.pending = false
+                        current.error = "Could not request access."
+                    }
+                }
+            }
+            TextButton("Cancel", color = K.Muted, onClick = ::dismiss)
         }
     }
 }
